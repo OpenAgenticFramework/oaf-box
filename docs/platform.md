@@ -27,7 +27,7 @@ the run engine and ledger ([oaf-orchestrator](https://openagenticframework.githu
 
 | Direction | Component | Through |
 |---|---|---|
-| Started by | [oaf-runner](https://openagenticframework.github.io/oaf-runner/), or [oaf-remote-runner](https://openagenticframework.github.io/oaf-remote-runner/) on a remote machine | A fresh container per run, with the tokens mounted and the broker and relay addresses set |
+| Started by | [oaf-runner](https://openagenticframework.github.io/oaf-runner/), or later a remote runner (planned, not public yet) on a remote machine | A fresh container per run, with the tokens mounted and the broker and relay addresses set |
 | Calls | [oaf-orchestrator](https://openagenticframework.github.io/oaf-orchestrator/) (M9) | HTTP to the public API through the runner's API relay, with the run token and fencing: run events, the operation ledger, step work |
 | Calls | [oaf-api](https://openagenticframework.github.io/oaf-api/) | HTTP through the relay: files (M18), knowledge chunks (M06), minted credentials (M03) |
 | Calls | outside services | HTTP to broker routes `/c/<route>/` with the broker token; the broker adds the secret |

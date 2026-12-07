@@ -251,6 +251,9 @@ async def test_each_tool_makes_exactly_one_public_call(box: Box) -> None:
         elif tool == "tools.find":
             # The tool search and, in the same tool call, the API catalogue (#598 rule 1).
             assert shown == ["listTools", "listApiCatalogue"], tool
+        elif tool == "runs.get":
+            # An ended run is read for its failed tool calls in the same tool call.
+            assert shown == ["getRun", "listRunEvents"], tool
         else:
             assert len(shown) == 1, tool
     assert len(box.lines("started")) == len(box.lines())
@@ -473,7 +476,7 @@ async def test_publish_tool_never_calls_publish_without_approved_action(box: Box
     # An action for another agent, or for another operation, is never used.
     wrong = await box.run("agents.request_publish", agent_id=other, action_id=action_id)
     assert wrong.error is not None and wrong.error.code == "tool.input_invalid"
-    tested = await box.run("agents.request_test_run", agent_id=agent)
+    tested = await box.run("agents.request_test_run", agent_id=agent, input={})
     box.api.answer(tested.output["action_id"], "approve")
     swapped = await box.run(
         "agents.request_publish", agent_id=agent, action_id=tested.output["action_id"]

@@ -18,6 +18,7 @@ from ._api import Ctx, Failure, pick
 
 __all__ = [
     "ENDED",
+    "FAILED_CALLS",
     "NOT_REACHED",
     "POLL_S",
     "card_line",
@@ -48,7 +49,8 @@ async def get(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     if "run_id" in args:
         wait_s = args.get("wait_s")
         if wait_s is None:
-            return {"run": await _read(ctx, args["run_id"])}
+            run = await _read(ctx, args["run_id"])
+            return {"run": run, **await _failed_calls(ctx, args["run_id"], run)}
         return await _wait(ctx, args["run_id"], wait_s)
     if "wait_s" in args:
         target = _target(args)
@@ -77,7 +79,7 @@ async def _wait(ctx: Ctx, run_id: str, wait_s: int) -> dict[str, Any]:
         ended = run.get("status") in ENDED
         left = deadline - _clock()
         if ended or left <= 0:
-            return {"run": run, "ended": ended}
+            return {"run": run, "ended": ended, **await _failed_calls(ctx, run_id, run)}
         await _sleep(min(POLL_S, left))
 
 
@@ -105,6 +107,59 @@ async def _read(ctx: Ctx, run_id: str) -> dict[str, Any]:
     if not isinstance(answer.body, dict):
         raise Failure("tool.output_invalid", "the API answered no object")
     return answer.body
+
+
+#: How many events an ended run is read for failed tool calls: pages and rows per page.
+EVENT_PAGES = 5
+EVENT_PAGE_ROWS = 200
+#: Said with ``failed_tool_calls``: a run whose tool calls failed can still end ``succeeded``,
+#: with empty or made-up output.
+FAILED_CALLS = (
+    "{count} tool call(s) in this run failed (failed_tool_calls). The run's output may be empty "
+    "or made up because of it. Tell the person which tool failed and its code before saying "
+    "anything about the result."
+)
+
+
+async def _failed_calls(ctx: Ctx, run_id: str, run: dict[str, Any]) -> dict[str, Any]:
+    """The ended run's failed tool calls, as ``{failed_tool_calls, note}``; nothing when there
+    are none or the run has not ended. ``events_not_all_read`` when the run has more events than
+    ``EVENT_PAGES`` pages hold: what was not read was not looked at."""
+    if run.get("status") not in ENDED:
+        return {}
+    failed: list[dict[str, Any]] = []
+    found: dict[str, Any] = {}
+    after: str | None = None
+    for _ in range(EVENT_PAGES):
+        page = await events(ctx, {"run_id": run_id, "limit": EVENT_PAGE_ROWS, **_after(after)})
+        items = page.get("items")
+        if not isinstance(items, list):
+            raise Failure("tool.output_invalid", "the API answered no list of events")
+        for item in items:
+            payload = item.get("payload") if isinstance(item, dict) else None
+            if item.get("type") != "run.tool_call.completed" or not isinstance(payload, dict):
+                continue
+            error = payload.get("error")
+            if isinstance(error, dict):
+                failed.append(
+                    {
+                        "tool_id": payload.get("tool_id"),
+                        "code": error.get("code"),
+                        "message": error.get("message"),
+                    }
+                )
+        after = page.get("next_after")
+        if len(items) < EVENT_PAGE_ROWS or not after:
+            break
+    else:
+        found["events_not_all_read"] = True
+    if failed:
+        found.update(failed_tool_calls=failed, note=FAILED_CALLS.format(count=len(failed)))
+    return found
+
+
+def _after(after: str | None) -> dict[str, str]:
+    return {} if after is None else {"after": after}
 
 
 async def events(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:

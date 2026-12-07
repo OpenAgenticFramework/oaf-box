@@ -1,0 +1,219 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 AInvirion - Xpertians
+
+"""The run tools: ``runs.get`` and ``runs.events``, to explain a run (M15 rule 6; M09 section 3).
+
+**Standard library only** (packed into the ``oaf/assistant`` wheel).
+
+A run's output and events carry what its tools read from outside and what its model wrote: both
+tools' results are marked untrusted by the executor.
+"""
+
+import asyncio
+import re
+import time
+from typing import Any
+
+from ._api import Ctx, Failure, pick
+
+__all__ = [
+    "ENDED",
+    "NOT_REACHED",
+    "POLL_S",
+    "card_line",
+    "events",
+    "get",
+    "latest_test",
+    "test_refusal",
+]
+
+#: A run in one of these has ended; any other status may still change (M09 ``RunStatus``).
+ENDED = frozenset({"succeeded", "failed", "cancelled", "timed_out"})
+#: How often a wait reads the run again. Its schema bounds the wait itself (``wait_s`` <= 60).
+POLL_S = 3.0
+#: The wait's clock and sleep, replaced by the tests.
+_clock = time.monotonic
+_sleep = asyncio.sleep
+
+
+async def get(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
+    """One run when ``run_id`` is given, else a page of runs (``runs.get.list``).
+
+    With ``wait_s`` (OpenAgenticFramework#741), the run is read again every ``POLL_S`` seconds
+    until it has ended or ``wait_s`` seconds have passed, and the answer says which with
+    ``ended``. On the beta tester the assistant read a 27-second test run nine times, each
+    answered at once, and ended its turn before the run did."""
+    if "run_id" in args:
+        wait_s = args.get("wait_s")
+        if wait_s is None:
+            return {"run": await _read(ctx, args["run_id"])}
+        deadline = _clock() + wait_s
+        while True:
+            run = await _read(ctx, args["run_id"])
+            ended = run.get("status") in ENDED
+            left = deadline - _clock()
+            if ended or left <= 0:
+                return {"run": run, "ended": ended}
+            await _sleep(min(POLL_S, left))
+    if "wait_s" in args:
+        raise Failure("tool.input_invalid", "wait_s waits for one run: give its run_id")
+    answer = await ctx.call(
+        "runs.get.list",
+        query=pick(args, "agent_id", "status", "parent_run_id", "limit", "cursor"),
+    )
+    if not isinstance(answer.body, dict):
+        raise Failure("tool.output_invalid", "the API answered no object")
+    return answer.body
+
+
+async def _read(ctx: Ctx, run_id: str) -> dict[str, Any]:
+    answer = await ctx.call("runs.get", path={"run_id": run_id})
+    if not isinstance(answer.body, dict):
+        raise Failure("tool.output_invalid", "the API answered no object")
+    return answer.body
+
+
+async def events(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
+    """A page of events, and ``next_after``: the cursor to read the later ones from
+    (OpenAgenticFramework#733). M9 answers ``{items, reset}`` and takes ``after`` as
+    ``<epoch>.<seq>`` of the last event read; with no cursor in the answer the model guessed one
+    (an event's id) and was refused ``run.event_cursor_invalid``. ``next_after`` is the last
+    item's position, or the ``after`` it was given when there are no new events, and is left out
+    when the run has none at all."""
+    answer = await ctx.call(
+        "runs.events", path={"run_id": args["run_id"]}, query=pick(args, "after", "limit")
+    )
+    if not isinstance(answer.body, dict):
+        raise Failure("tool.output_invalid", "the API answered no object")
+    body = dict(answer.body)
+    items = body.get("items")
+    last = items[-1] if isinstance(items, list) and items else None
+    if isinstance(last, dict) and _position(last.get("epoch")) and _position(last.get("seq")):
+        body["next_after"] = f"{last['epoch']}.{last['seq']}"
+    elif "after" in args:
+        body["next_after"] = args["after"]
+    return body
+
+
+def _position(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+# ---------------------------------------------------------------- the draft's latest test
+
+
+#: M09 ``RunStatus``: anything else in a ``listRuns`` row is not read as a status.
+STATUSES = frozenset({"queued", "starting", "running", "waiting"}) | ENDED
+#: How far back ``latest_test`` looks: pages of ``listRuns`` and rows per page (M09's maximum).
+TEST_PAGES = 5
+TEST_PAGE_ROWS = 200
+#: What ``latest_test`` answers when the newest ``TEST_PAGES`` pages hold no draft test but more
+#: runs follow: it could not look far enough, which is never "there is no test".
+NOT_REACHED: dict[str, Any] = {"not_reached": True}
+_RUN_ID = re.compile(r"[A-Za-z0-9_.:-]{1,200}")
+_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9]{2}:[0-9]{2})")
+
+
+async def latest_test(ctx: Ctx, kind: str, target_id: str) -> dict[str, Any] | None:
+    """The newest test of ``kind`` (``agent`` or ``workflow``) ``target_id``'s draft, as the
+    platform lists it (OpenAgenticFramework#750): ``{run_id, status}`` and, once ended,
+    ``ended_at``; ``None`` when the target has no test run at all, and ``NOT_REACHED`` when the
+    newest ``TEST_PAGES`` pages hold none and more runs follow.
+
+    ``listRuns`` is newest first (by queued time). A draft's test is a row with ``test`` true and
+    no parent: a step's run inside a workflow test has one, and a published run is not a test.
+    Only ids, statuses and times are taken from a row, each checked against its shape, so nothing
+    a run wrote reaches the model or a card. A row whose status is not M09's is a failure, never
+    a guess."""
+    cursor: str | None = None
+    for _ in range(TEST_PAGES):
+        answer = await ctx.call(
+            "runs.get.list",
+            query={f"{kind}_id": target_id, "limit": TEST_PAGE_ROWS, "cursor": cursor},
+        )
+        body = answer.body
+        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+            raise Failure("tool.output_invalid", "the API answered no list of runs")
+        for row in body["items"]:
+            if not isinstance(row, dict) or row.get("test") is not True:
+                continue
+            if row.get("parent_run_id") is not None:
+                continue
+            run_id, status = row.get("id"), row.get("status")
+            if not isinstance(run_id, str) or not _RUN_ID.fullmatch(run_id):
+                raise Failure("tool.output_invalid", "the API listed a test run with no id")
+            if status not in STATUSES:
+                raise Failure("tool.output_invalid", "the API listed a test run with no status")
+            found: dict[str, Any] = {"run_id": run_id, "status": status}
+            ended_at = row.get("ended_at")
+            if status in ENDED and isinstance(ended_at, str) and _TIMESTAMP.fullmatch(ended_at):
+                found["ended_at"] = ended_at
+            return found
+        cursor = body.get("next_cursor")
+        if not isinstance(cursor, str) or not cursor:
+            return None
+    return NOT_REACHED
+
+
+#: Why no card was created, or nothing was published, by the latest test's state. ``{lead}`` is
+#: one of ``_LEADS``; ``{run_id}`` and ``{status}`` are read from the platform.
+_NOT_ENDED = (
+    "{lead}the latest test run of this draft ({run_id}) has not ended (status {status}). Read it "
+    "with runs.get, with its run_id and wait_s 60, until ended is true, and tell the person its "
+    "result. "
+)
+_NOT_ENDED_NEXT = {
+    "ask": "Ask to publish again only if it succeeded.",
+    "confirm": "If it succeeded, call this tool again with the same action_id.",
+}
+_NOT_SUCCEEDED = {
+    "ask": (
+        "{lead}the latest test run of this draft ({run_id}) ended {status}. Read why with "
+        "runs.events, fix the draft, test it again, and ask to publish only after a test succeeds."
+    ),
+    "confirm": (
+        "{lead}the latest test run of this draft ({run_id}) ended {status}. Read why with "
+        "runs.events, fix the draft, test it again, and ask to publish once more only after a "
+        "test succeeds."
+    ),
+}
+_NO_TEST = (
+    "{lead}this workflow has no test run. Ask for one with workflows.request_test_run, read its "
+    "result with runs.get, and ask to publish only after it succeeds."
+)
+_NOT_REACHED = (
+    "{lead}the latest test run of this draft is not among its newest "
+    f"{TEST_PAGES * TEST_PAGE_ROWS} runs, so its result could not be read. Ask for a test run, "
+    "read its result with runs.get, and ask to publish only after it succeeds."
+)
+_LEADS = {
+    "ask": "No publish card was created: ",
+    "confirm": "Nothing was published, and the approval is still unused: ",
+}
+
+
+def test_refusal(test: dict[str, Any] | None, *, required: bool, step: str) -> str | None:
+    """Why a publish may not be asked for (``step`` ``ask``) or made (``confirm``) with ``test``
+    the draft's latest test, or ``None``. ``required``: a draft with no test is refused (a
+    workflow, which M08 publishes only after a passing test); an agent with none is not."""
+    lead = _LEADS[step]
+    if test is None:
+        return _NO_TEST.format(lead=lead) if required else None
+    if test is NOT_REACHED:
+        return _NOT_REACHED.format(lead=lead)
+    status = test["status"]
+    if status not in ENDED:
+        return (_NOT_ENDED + _NOT_ENDED_NEXT[step]).format(
+            lead=lead, run_id=test["run_id"], status=status
+        )
+    if status != "succeeded":
+        return _NOT_SUCCEEDED[step].format(lead=lead, run_id=test["run_id"], status=status)
+    return None
+
+
+def card_line(test: dict[str, Any] | None) -> str:
+    """The publish card's line about the test, from the platform's read only."""
+    if test is None:
+        return "Latest test run: none."
+    ended = f", ended {test['ended_at']}" if "ended_at" in test else ""
+    return f"Latest test run: {test['run_id']}, {test['status']}{ended}."

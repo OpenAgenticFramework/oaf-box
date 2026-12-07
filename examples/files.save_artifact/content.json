@@ -1,0 +1,5 @@
+{
+  "content": "Rank,Company,Revenue\n1,Amazon,638000\n2,Apple,391000\n",
+  "name": "table.csv",
+  "content_type": "text/csv"
+}

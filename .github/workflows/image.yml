@@ -1,0 +1,452 @@
+name: Image
+# The diagnostic box image (P2-1b): built on every pull request and checked, pushed by digest to
+# the organisation's private GHCR on a push to main. Nowhere else (repo rule "Never").
+#
+# The box image with the built-ins (P3-1c, `box` job): built and checked on every pull request and
+# push to main with a throwaway platform root made inside the job, so the image path is proven
+# before a maintainer ever publishes a release with the real root. That image is never pushed: it
+# carries a local tag only, and the real root (secret OAF_PLATFORM_ROOT_KEY) is read by
+# release.yml alone (tests/builtin/test_package.py
+# test_only_the_release_workflow_names_the_root_secret).
+#
+# The workflow image (P4-4c) is built in the same job from the same throwaway-root package, put
+# through tests/image, and -- on a push to main only -- pushed by digest as
+# ghcr.io/openagenticframework/oaf-workflow-ci (oaf-box#34), so oaf-runner's real-container tests
+# (`-m docker`) have an image to pull in CI. It is a *different package* from the release's own
+# workflow image, which release.yml alone builds and pushes (and which is deliberately not named
+# here: tests/builtin/test_package.py test_the_release_alone_publishes_the_signed_workflow_image
+# asserts that no other workflow names it at all): the built-ins here are signed by a root that
+# existed for the length of one job, so no installation
+# can pin its fingerprint and nothing may deploy it. The root secret is still named by release.yml
+# alone; this job never reaches for it.
+#
+# No workflow_dispatch: this workflow publishes, and a dispatch must not be able to publish
+# (ADR 0021 point 9). A push to main publishes, so the glue release.yaml can pin the digest of any
+# merged commit.
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'images/box/**'
+      - 'images/workflow/**'
+      - 'images/diagnostic/**'
+      - 'src/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/image.yml'
+    # Drafts: required jobs fail at once and the rest skip; `ready_for_review` starts the run
+    # that counts, and `converted_to_draft` stops an earlier green result standing for the head.
+    types: [ opened, synchronize, reopened, ready_for_review, converted_to_draft ]
+  push:
+    branches: [ main ]
+    paths:
+      - 'images/box/**'
+      - 'images/workflow/**'
+      - 'images/diagnostic/**'
+      - 'src/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/image.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Whether this change is documentation-only (#698). The two image jobs below read the answer and
+  # skip on a documentation-only PULL REQUEST; on a push to main they run whatever it says.
+  #
+  # This workflow already has a `paths:` filter, so a change under docs/ never reaches it at all.
+  # What the filter cannot answer is a markdown file inside the filtered paths -- `images/box/*.md`
+  # and `src/**/*.md` match `images/**` and `src/**` -- which is why `images/` is in the
+  # classifier's HEAVY_MD_DIRS and why the gate is here as well as the filter. The two are not
+  # redundant: the filter decides whether the workflow runs, this decides whether it builds.
+  #
+  # The rules are in scripts/ci_docs_only.py, unit-tested in tests/test_ci_docs_only.py. Every way
+  # of not knowing -- no range, no classifier at the base, a failed diff, an empty diff, an error
+  # -- answers `false`, and a FAILURE of this job does not skip anything either: each image job's
+  # `if:` starts with `!cancelled()`, so a failed `changes` still lets it run, and an empty output
+  # is not `'true'`. Neither image job is a required check (the required ones are
+  # `Validate Repository Files` and `test`), and both are gated on the draft flag as before.
+  #
+  # The classifier is taken from the BASE revision, never from the checkout: the checkout is the
+  # pull request's tree, and a pull request that could edit the classifier could skip its own image
+  # builds. A base without the script answers `false`, so the images are built.
+  changes:
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    name: Documentation-only change
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      docs_only: ${{ steps.decide.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0   # the merge base of the range must be reachable
+      - name: Is this change documentation-only?
+        id: decide
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'push' && github.sha || '' }}
+        run: |
+          cls="$RUNNER_TEMP/ci_docs_only.py"
+          rm -f "$cls"
+          if [ -z "$BASE" ] || ! git show "$BASE:scripts/ci_docs_only.py" > "$cls" 2>/dev/null; then
+            echo "heavy  <no classifier at the base revision '$BASE': cannot tell, so run>"
+            echo "docs_only=false"
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 -I "$cls" "$BASE" "$HEAD"
+
+  diagnostic:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    name: images/diagnostic
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/openagenticframework/oaf-box-diagnostic
+      PUSH: ${{ github.event_name == 'push' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # oaf-kernel is private; a read-only deploy key on it is stored here as a secret. The build
+      # reads it through BuildKit's SSH mount (`--ssh default`), never as a file or a build arg.
+      - uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.OAF_KERNEL_DEPLOY_KEY }}
+
+      # On every run, not only when pushing: the Dockerfile pulls ghcr.io/astral-sh/uv, and on a
+      # self-hosted runner a job that does not log in sends whatever credential the last job left
+      # in the Docker config, which may be a dead token (oaf-runner's image workflow, PR #30).
+      - name: log in to the private GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+      - name: build
+        run: |
+          set -euo pipefail
+          DOCKER_BUILDKIT=1 docker build --ssh default \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$GITHUB_REF_NAME" \
+            -f images/diagnostic/Dockerfile \
+            -t "$IMAGE:${GITHUB_SHA}" .
+          # The commit this image was built from, asked of the image before anything pushes it:
+          # glue's propose_release.py takes release.yaml's `commit` for box-diagnostic from this
+          # label and refuses an image without it (OpenAgenticFramework#830).
+          rev=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:${GITHUB_SHA}")
+          test "$rev" = "$GITHUB_SHA" || { echo "revision label is '$rev', not $GITHUB_SHA"; exit 1; }
+          # The key leaves the agent as soon as the build has used it.
+          ssh-add -D
+
+      # Asked of the image before it is pushed: a box image that cannot check itself is not a
+      # release, and finding that out after the push means a digest nobody should use.
+      - name: runs read-only as a non-root user
+        run: |
+          set -euo pipefail
+          user=$(docker image inspect --format '{{.Config.User}}' "$IMAGE:${GITHUB_SHA}")
+          test "$user" = "10001:10001" || { echo "image user is '$user', not 10001:10001"; exit 1; }
+          out=$(docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            --network none "$IMAGE:${GITHUB_SHA}" --self-test)
+          test "$out" = "ok" || { echo "--self-test said: $out"; exit 1; }
+          # Each violation planted alone must fail the check, or the check is not checking it.
+          plant() {
+            set +e
+            docker run --rm --network none "$@" "$IMAGE:${GITHUB_SHA}" --self-test >/dev/null 2>&1
+            rc=$?
+            set -e
+            echo "planted ($*): exit $rc"
+            test "$rc" -eq 70
+          }
+          # A writable root, as the image's own non-root user, capabilities dropped.
+          plant --cap-drop ALL --security-opt no-new-privileges:true
+          # Root, on a read-only root, with every capability dropped (so CapEff is 0).
+          plant --read-only --cap-drop ALL --user 0:0
+          # A capability alone cannot be planted for a non-root user: Docker grants no ambient
+          # capabilities, so even `--cap-add ALL` leaves uid 10001 an empty effective set
+          # (measured). Assert that, so the capability check's premise is checked here; the check
+          # itself, planted alone, is tests/test_diagnostic_script.py
+          # test_self_test_fails_on_each_violation_alone.
+          eff=$(docker run --rm --network none --read-only --cap-add ALL --entrypoint sh \
+            "$IMAGE:${GITHUB_SHA}" -c 'grep ^CapEff: /proc/self/status' | awk '{print $2}')
+          echo "uid 10001 with --cap-add ALL: CapEff $eff"
+          test "$eff" = "0000000000000000"
+
+      - name: push by digest
+        id: push
+        if: env.PUSH == 'true'
+        run: |
+          set -euo pipefail
+          docker push "$IMAGE:${GITHUB_SHA}"
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:${GITHUB_SHA}" | cut -d@ -f2)
+          printf '%s' "$digest" | grep -qxE 'sha256:[0-9a-f]{64}'
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "pushed $IMAGE@$digest"
+
+      # The published digest, where the release (ADR 0021's manifest) collects it.
+      - name: job summary
+        if: env.PUSH == 'true'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          printf 'image: `%s@%s`\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s@%s\n' "$IMAGE" "$DIGEST" > oaf-box-diagnostic.digest
+
+      - if: env.PUSH == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oaf-box-diagnostic-digest-${{ github.sha }}
+          path: oaf-box-diagnostic.digest
+          if-no-files-found: error
+
+      - if: always()
+        run: |
+          docker image rm -f "$IMAGE:${GITHUB_SHA}" || true
+          docker logout ghcr.io || true
+
+  box:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    name: images/box and images/workflow (throwaway root)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # A local tag only, never a registry name: nothing in this job can push it.
+      IMAGE: oaf-box-ci
+      # The workflow image's CI package (oaf-box#34), pushed on a push to main only. A separate
+      # package from the release's `oaf-workflow`, because the built-ins in it are signed by this
+      # job's throwaway root: no installation pins that fingerprint, so this image is for
+      # oaf-runner's real-container tests and for nothing else.
+      WORKFLOW_IMAGE: ghcr.io/openagenticframework/oaf-workflow-ci
+      PUSH: ${{ github.event_name == 'push' }}
+      # Per run, so two runs on one self-hosted host share neither the package nor a tag.
+      TAG: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      DIST: dist/builtin-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      ASSISTANT_DIST: dist/assistant-ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.OAF_KERNEL_DEPLOY_KEY }}
+      - uses: ./.github/actions/github-host-keys
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv python install 3.12
+      # With the dev group: the workflow image's tests (tests/image) run from this checkout.
+      - run: uv sync --frozen
+
+      # The release workflow's own commands, with a root that exists only in this step's shell:
+      # never a file, an output or a log line, and gone when the step ends. Only its public
+      # fingerprint leaves the step.
+      - name: sign with a throwaway root
+        id: sign
+        run: |
+          set -euo pipefail
+          rm -rf "$DIST" "$DIST-wrong" "$ASSISTANT_DIST"
+          OAF_PLATFORM_ROOT_KEY=$(uv run --no-dev python -c '
+          from cryptography.hazmat.primitives import serialization as s
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          key = Ed25519PrivateKey.generate()
+          print(key.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption()).decode(), end="")
+          ')
+          export OAF_PLATFORM_ROOT_KEY
+          fp=$(uv run --no-dev python -m oaf_box.builtin.build fingerprint)
+          printf '%s' "$fp" | grep -qxE 'sha256:[0-9a-f]{64}'
+          # Planted: a pinned fingerprint that is not this root. Refused, and nothing written.
+          other="sha256:$(printf '0%.0s' $(seq 64))"
+          set +e
+          uv run --no-dev python -m oaf_box.builtin.build release \
+            --out "$DIST-wrong" --arch x86_64 --root-fingerprint "$other"
+          rc=$?
+          set -e
+          echo "release with another pinned root: exit $rc"
+          test "$rc" -eq 3 && test ! -e "$DIST-wrong"
+          uv run --no-dev python -m oaf_box.builtin.build release \
+            --out "$DIST" --arch x86_64 --root-fingerprint "$fp"
+          # oaf/assistant, as release.yml signs it: same step, same root.
+          uv run --no-dev python -m oaf_box.builtin.build release --package assistant \
+            --out "$ASSISTANT_DIST" --arch x86_64 --root-fingerprint "$fp"
+          unset OAF_PLATFORM_ROOT_KEY
+          uv run --no-dev python -m oaf_box.builtin.build verify --dir "$DIST" --root-fingerprint "$fp"
+          uv run --no-dev python -m oaf_box.builtin.build verify --package assistant \
+            --dir "$ASSISTANT_DIST" --root-fingerprint "$fp"
+          # Planted: each package where the other is expected. Both refused.
+          for pair in "builtin $ASSISTANT_DIST" "assistant $DIST"; do
+            set -- $pair
+            if uv run --no-dev python -m oaf_box.builtin.build verify --package "$1" \
+                --dir "$2" --root-fingerprint "$fp" >/dev/null 2>&1; then
+              echo "verify --package $1 accepted the other platform package"; exit 1
+            fi
+          done
+          echo "fingerprint=$fp" >> "$GITHUB_OUTPUT"
+
+      # Same reason as the diagnostic job: the Dockerfile pulls ghcr.io/astral-sh/uv.
+      - name: log in to the private GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+      # The Dockerfile copies BUILTIN_DIR (dist/builtin by default); this job passes its own run's.
+      - name: build, and refuse what does not verify
+        env:
+          ROOT_FINGERPRINT: ${{ steps.sign.outputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          build() { DOCKER_BUILDKIT=1 docker build --ssh default -f images/box/Dockerfile \
+            --build-arg BUILTIN_DIR="$DIST" "$@" .; }
+          build --build-arg PLATFORM_ROOT_FINGERPRINT="$ROOT_FINGERPRINT" -t "$IMAGE:$TAG"
+          # The workflow image (P4-4c) from the same signed package, before any plant changes it.
+          # Labelled with the commit it was built from: oaf-runner's workflow-box-tests job reads
+          # org.opencontainers.image.revision to check its pinned digest is the oaf-box commit its
+          # pin file names, so an image without it can never be pinned.
+          DOCKER_BUILDKIT=1 docker build --ssh default -f images/workflow/Dockerfile \
+            --build-arg BUILTIN_DIR="$DIST" \
+            --build-arg PLATFORM_ROOT_FINGERPRINT="$ROOT_FINGERPRINT" \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" \
+            --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.version="$GITHUB_REF_NAME" \
+            -t "$WORKFLOW_IMAGE:$TAG" .
+          # Each planted alone must fail the build, or the build is not checking it.
+          # ...and fail at the verify step for the planted reason, not for any other.
+          refused() {
+            what=$1; why=$2; shift 2
+            set +e
+            log=$(build --progress=plain -t "$IMAGE:planted-$TAG" "$@" 2>&1)
+            rc=$?
+            set -e
+            echo "planted ($what): exit $rc"
+            test "$rc" -ne 0 && grep -qF -- "$why" <<<"$log"
+          }
+          refused "no fingerprint" 'test -n "$PLATFORM_ROOT_FINGERPRINT"' \
+            --build-arg PLATFORM_ROOT_FINGERPRINT=
+          refused "another root" package.untrusted_publisher \
+            --build-arg PLATFORM_ROOT_FINGERPRINT="sha256:$(printf '0%.0s' $(seq 64))"
+          # A package whose tree changed after signing: same mount name, other identity.
+          uv run --no-dev python -c '
+          import pathlib, sys, tempfile
+          from oaf_kernel.packages import safe_extract
+          from oaf_box.builtin.build import pack
+          mount = next(p for p in pathlib.Path(sys.argv[1]).iterdir() if p.is_dir())
+          with tempfile.TemporaryDirectory() as work:
+              tree = safe_extract(mount / "package.oafx", pathlib.Path(work) / "tree")
+              manifest = tree / "oaf-extension.json"
+              manifest.write_bytes(manifest.read_bytes() + b"\n")
+              pack(tree, mount / "package.oafx")
+          ' "$DIST"
+          refused "package changed after signing" package.digest_mismatch \
+            --build-arg PLATFORM_ROOT_FINGERPRINT="$ROOT_FINGERPRINT"
+          ssh-add -D
+
+      # The release workflow's smoke test, asked of this image.
+      - name: the agent starts after verification, and refuses on another root
+        run: |
+          set -euo pipefail
+          user=$(docker image inspect --format '{{.Config.User}}' "$IMAGE:$TAG")
+          test "$user" = "10001:10001" || { echo "image user is '$user', not 10001:10001"; exit 1; }
+          # As the runner starts a box: a read-only root with a private, noexec /tmp tmpfs, which
+          # the entry point's verification extracts into. Without /tmp it refuses (exit 70).
+          run() { docker run --rm --read-only --cap-drop ALL \
+            --security-opt no-new-privileges:true --network none \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=0700,uid=10001 "$@"; }
+          out=$(run "$IMAGE:$TAG" oaf-box-diagnostic --self-test)
+          test "$out" = "ok" || { echo "--self-test said: $out"; exit 1; }
+          set +e
+          err=$(run "$IMAGE:$TAG" 2>&1 >/dev/null); rc=$?
+          set -e
+          echo "default command: exit $rc"
+          test "$rc" -eq 78 && printf '%s' "$err" | grep -q "oaf-box: run token unavailable"
+          set +e
+          out=$(run -e OAF_PLATFORM_ROOT_FINGERPRINT="sha256:$(printf '0%.0s' $(seq 64))" \
+            "$IMAGE:$TAG" oaf-box-diagnostic --self-test 2>/dev/null); rc=$?
+          set -e
+          echo "another root: exit $rc"
+          test "$rc" -eq 70 && test -z "$out"
+
+      # Asked before anything is pushed: a digest whose provenance label is missing or names another
+      # commit is one oaf-runner's pin check refuses, so it must not be published.
+      - name: the workflow image names the commit it was built from
+        run: |
+          set -euo pipefail
+          labels() { docker image inspect "$WORKFLOW_IMAGE:$TAG" --format \
+            "{{ index .Config.Labels \"$1\" }}"; }
+          rev=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$WORKFLOW_IMAGE:$TAG")
+          src=$(labels org.opencontainers.image.source)
+          echo "revision: '$rev'  source: '$src'"
+          printf '%s' "$rev" | grep -qxE '[0-9a-f]{40}' \
+            || { echo "revision label '$rev' is not a full commit sha"; exit 1; }
+          test "$rev" = "$GITHUB_SHA" \
+            || { echo "revision label '$rev' is not this run's commit $GITHUB_SHA"; exit 1; }
+          test "$src" = "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            || { echo "source label '$src' is not $GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; exit 1; }
+
+      # Two containers, two users, one scratch volume, as M10 starts a workflow box: the code
+      # container has no token, no network and no host file; the executor listens on nothing.
+      - name: the workflow image's two containers
+        env:
+          OAF_WORKFLOW_IMAGE: ${{ env.WORKFLOW_IMAGE }}:${{ env.TAG }}
+        run: uv run pytest -m image tests/image -q -rfs
+
+      # Pushed after the two-container tests above, which ran against exactly this image: a digest
+      # oaf-runner pins is one that has been asked the isolation questions, not one that merely
+      # built. The box image is not pushed here and never will be -- it is the release's.
+      - name: push the workflow image by digest
+        id: push
+        if: env.PUSH == 'true'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          # Logged in again here, rather than trusting the login near the top of this job: the
+          # Docker config is shared between jobs on a self-hosted host, and the diagnostic job's
+          # cleanup runs `docker logout ghcr.io` whenever it finishes -- which, for a job as long
+          # as this one, is usually before this step.
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+          docker tag "$WORKFLOW_IMAGE:$TAG" "$WORKFLOW_IMAGE:${GITHUB_SHA}"
+          docker push "$WORKFLOW_IMAGE:${GITHUB_SHA}"
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' \
+            "$WORKFLOW_IMAGE:${GITHUB_SHA}" | cut -d@ -f2)
+          printf '%s' "$digest" | grep -qxE 'sha256:[0-9a-f]{64}'
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "pushed $WORKFLOW_IMAGE@$digest"
+
+      # Where oaf-runner reads it to pin: the job summary, and an artifact it can download.
+      - name: job summary
+        if: env.PUSH == 'true'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          printf 'workflow image (CI, throwaway root): `%s@%s`\n' "$WORKFLOW_IMAGE" "$DIGEST" \
+            >> "$GITHUB_STEP_SUMMARY"
+          printf '%s@%s\n' "$WORKFLOW_IMAGE" "$DIGEST" > oaf-workflow-ci.digest
+
+      - if: env.PUSH == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oaf-workflow-ci-digest-${{ github.sha }}
+          path: oaf-workflow-ci.digest
+          if-no-files-found: error
+
+      - if: always()
+        run: |
+          rm -rf "$DIST" "$DIST-wrong" "$ASSISTANT_DIST" oaf-workflow-ci.digest
+          docker image rm -f "$IMAGE:$TAG" "$IMAGE:planted-$TAG" "$WORKFLOW_IMAGE:$TAG" \
+            "$WORKFLOW_IMAGE:${GITHUB_SHA}" || true
+          docker logout ghcr.io || true

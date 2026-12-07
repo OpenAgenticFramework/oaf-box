@@ -1,0 +1,102 @@
+[project]
+name = "oaf-box"
+version = "0.1.0"
+description = "OpenAgenticFramework in-box code: the box agent, the diagnostic runner, the in-box tool library and built-in tools"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = [
+    "httpx>=0.28",
+    "cryptography>=44",
+    "jsonschema>=4.23",
+    # The openai extra: knowledge ingestion embeds through the kernel's OpenAI-protocol adapter
+    # (oaf-box#5). The other protocols' SDKs are not installed: a set whose provider speaks one
+    # fails ``embedding_failed`` rather than carry three SDKs in every box image.
+    "oaf-kernel[openai]",
+    "pydantic>=2.8",
+    "uv==0.13.6",
+    # Knowledge ingestion's PDF reader (BSD-3-Clause, pure Python; oaf-box#5).
+    "pypdf>=6.0,<7",
+]
+
+[project.scripts]
+# The diagnostic image's entry point (P2-1b): ``--self-test`` prints ``ok``.
+oaf-box-diagnostic = "oaf_box.diagnostic.runner:main"
+# The box image's entry point (P3-1c): verify the signed built-ins, then exec the command.
+oaf-box-entry = "oaf_box.builtin.entry:main"
+# The workflow image's two entry points (P4-4c): the executor (UID 10001) and the code runner
+# (UID 10002), one per container of a workflow box.
+oaf-executor = "oaf_box.executor:main"
+oaf-coderunner = "oaf_box.coderunner.server:main"
+# A third-party publisher's pack, sign and root-init tool (P3-1c).
+oaf-ext = "oaf_box.ext_cli:main"
+
+[tool.uv.sources]
+# Pinned by revision, as oaf-api and oaf-engines pin it: a tag can be moved and a box image is
+# built from this pin.
+#
+# This is oaf-kernel main at 73da904, which carries oaf-kernel#348 (OpenAgenticFramework#743: the recipe catalogue, M08 listRecipes and the tool recipes.find). Before it, oaf-kernel main at 0cda298, which carries oaf-kernel#344 (OpenAgenticFramework#704: agent.setting_unsupported no longer blames the engine for a cause that is not the engine, and a per-reason key agent.setting_unsupported.installation_setting_off names the operator action; new setting_reasons) on top of 7d21bf0, which carries oaf-kernel#341 (oaf-kernel#340: a tool's top-level oneOf/anyOf/allOf/enum/const/not is stripped in the OpenAI and Gemini adapters and moved into the tool description, so an agent pinning http.get, http.request or github.find_by_marker can run on those providers at all; anthropic and bedrock still send the schema verbatim, on purpose). The builtin manifests keep their combinators and this box still validates against them -- the normalising is the adapter's job, not the manifest's. On top of ece1777 (oaf-kernel#342, OpenAgenticFramework#733: agent.quick states QuickAgent's fields) and c498c2a (oaf-kernel#336). Before it, 053893b, which carries oaf-kernel#321 (OpenAgenticFramework#671 slice 1a:
+# ``StepAssignment.routes``); before it, oaf-kernel main at 90486cc (oaf-kernel#317, OpenAgenticFramework#655: the file output fakes);
+# before it, oaf-kernel main at 2b4aa6c (oaf-kernel#316, OpenAgenticFramework#653: model list filters, on
+# top of 8bb191a oaf-kernel#314, OpenAgenticFramework#657, and 345f78b oaf-kernel#313,
+# OpenAgenticFramework#629: ``ToolResult.outcome_unknown``); before it, oaf-kernel main at 2ca2383
+# (oaf-kernel#312, OpenAgenticFramework#656: declares workflows.request_triggers); before it, oaf-kernel main at 16c1ddf (oaf-kernel#307,
+# OpenAgenticFramework#628: the publish gate and build-target codes); before it, oaf-kernel main at **734d221** (oaf-kernel#304, OpenAgenticFramework#598 part A): the web tools'
+# three box refusals, their results always untrusted, and a manifest tool's ``keywords``. Before
+# it, oaf-kernel main at 41bdaca (oaf-kernel#301): it declares the web API tools
+# (``API_TOOLS``: ``apis.describe``, ``apis.request_add`` and the ``tools.find.catalogue`` step)
+# without listing them in ``ASSISTANT_TOOLS`` yet (OpenAgenticFramework#598). Before it, 6f9bb67
+# (oaf-kernel#300), and before that 463dc86 (oaf-kernel#297), which carries
+# ``FrozenAgent.input_schema`` and the shared input checks (bd577fd, oaf-kernel#291, OpenAgenticFramework#593), which every
+# reader of a frozen version needs before oaf-api admits an input schema, and
+# ``apply_input_defaults`` (OpenAgenticFramework#601).
+#
+# Before it, oaf-kernel a1c9649 (oaf-kernel#266): ``ProposedCall`` and the
+# ``proposed_call`` field on ``OperationIntent`` and ``LedgerEntry``, so this client can send the
+# call it is asking to make and M9 can serve it back to the box that replaces this one.
+#
+# **The two lines above used to name 3b7fe4e and bc8b8d7 while the pin said something else**, and
+# they read out of order into the bargain. A comment naming the wrong commit is worse than no
+# comment, because it is what a reader checks instead of the line below it. Its history, in order:
+# 3b7fe4e (oaf-kernel#253, M09's ``listRunOperations`` -- the read a resumed box needs to see the
+# ledger rows its write markers do not name, oaf-engines#42); bc8b8d7 (oaf-kernel#248, M05's
+# ``RouteSpec.auth`` and M10's ``BrokerRoute.auth``, required on a connection route, oaf-runner#5);
+# ce1135b (oaf-kernel#234, M15's phase 4 workflow tools); and M09 step work (oaf-kernel#190).
+oaf-kernel = { git = "ssh://git@github.com/OpenAgenticFramework/oaf-kernel.git", rev = "443947b0a5b45bcf7f276e1d4842c8cd3ebd93ef" }
+
+[dependency-groups]
+dev = [
+    "mypy>=1.11",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+    "types-jsonschema>=4.23",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/oaf_box"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+# The workflow image tests need Docker and a built image; image.yml's box job runs them with
+# ``-m image`` and OAF_WORKFLOW_IMAGE set. Deselected, never skipped, everywhere else.
+addopts = "-m 'not image'"
+markers = ["image: needs Docker and OAF_WORKFLOW_IMAGE (run by image.yml)"]
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+plugins = ["pydantic.mypy"]

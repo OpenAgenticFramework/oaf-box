@@ -1,0 +1,7 @@
+{
+  "to": [
+    "bob@example.com"
+  ],
+  "subject": "Weekly report",
+  "body": "The weekly numbers are below."
+}

@@ -1,0 +1,3064 @@
+{
+  "name": "oaf/assistant",
+  "version": "0.13.0",
+  "manifest_schema_version": 1,
+  "min_platform_version": "0.1.0",
+  "runtime": "python",
+  "architectures": [
+    "x86_64"
+  ],
+  "python": "cp312",
+  "abi": "manylinux_2_17_x86_64",
+  "tools": [
+    {
+      "name": "agents.list",
+      "description": "Lists the tenant's agents the user can see, optionally by state or a search text.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "stopped"
+            ]
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "effect": "read"
+    },
+    {
+      "name": "agents.get",
+      "description": "Reads an agent's current draft (with its revision and lock holder), or one published version of it.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The agent's id."
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "object"
+          },
+          "version": {
+            "type": "object"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "agents.create",
+      "description": "Creates a new draft agent; the user holds its edit lock.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "specialisation": {
+            "type": "string",
+            "enum": [
+              "tooling",
+              "reasoning",
+              "conversational",
+              "data_extractor",
+              "coding"
+            ],
+            "description": "One of the installation's agent types, which seeds the draft's prompt, guidelines and examples. Omit it when none of them fits: an agent without one is valid, and inventing a value is refused."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "object"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "change": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "recorded",
+                  "not_recorded",
+                  "unknown"
+                ]
+              },
+              "recorded": {
+                "type": "boolean"
+              },
+              "change_id": {
+                "type": "string"
+              },
+              "undoable": {
+                "type": "boolean"
+              },
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "recorded"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "agent",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "agents.update_draft",
+      "description": "Changes fields of an agent's draft (name, prompt, guidelines, examples, model, engine, engine settings, memory, run time, input schema with defaults, output schema, allowed hosts, connections). Re-reads the draft first; tools are changed with agents.add_tool and agents.remove_tool. Allowed hosts take effect only once a person approves the agent's test run or publish, which lists them; on an agent that has been published, hosts its published version lacks are refused. Set connections to bind the HTTP connection an agent's http.get or http.request calls a path through.",
+      "schema_version": 2,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The agent's id."
+          },
+          "changes": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "prompt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "guidelines": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "examples": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "maxItems": 20,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "input": {
+                      "type": "string",
+                      "maxLength": 20000
+                    },
+                    "output": {
+                      "type": "string",
+                      "maxLength": 20000
+                    }
+                  },
+                  "required": [
+                    "input",
+                    "output"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "Input and output examples of what this agent does; they replace the draft's examples, including the ones its agent type started with. null or [] removes them."
+              },
+              "model": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "{\"provider_id\": ..., \"model_name\": ...}, both copied exactly. A new agent already has the assistant's own model: change it only when the person asks, and never clear it."
+              },
+              "engine": {
+                "type": [
+                  "string",
+                  "object",
+                  "null"
+                ]
+              },
+              "engine_settings": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "memory": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "max_run_time": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1
+              },
+              "input_schema": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "A JSON Schema of type object for what the agent is given when it runs: the fields the Run form asks for. Give a field that has a sensible value a default (for example \"org\": {\"type\": \"string\", \"default\": \"SemClone\"}): a run that arrives without that field, from an empty Run, a schedule or a webhook, gets the default filled in before the input is checked. Only top-level defaults are filled. null removes it, and the agent then runs with no input."
+              },
+              "output_schema": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "A JSON Schema the agent's answer must match; the answer is then returned under data. Set it for an agent that answers in a fixed format. null removes it."
+              },
+              "allowed_hosts": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "maxItems": 50,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 253
+                },
+                "description": "Host names (no scheme, path or address) the agent's tools may reach, such as the host of a feed it reads. They replace the draft's list. A person approves them on the test-run and publish cards; on an agent that has been published, a host its published version lacks is refused."
+              },
+              "connections": {
+                "type": "array",
+                "maxItems": 20,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^conn_[0-9a-f]{32}$"
+                },
+                "description": "The connections the agent's tools call through, by id from connections.list; they replace the draft's list, and [] removes them. http.get and http.request on a path go through the agent's one HTTP connection (kind http_api_key, http_bearer or http_basic): bind exactly one. A restricted connection (assignment_required true) works only once a person has assigned it to this agent; until then its test run and publish are refused with connection.not_assigned. You cannot assign it, and you cannot see what the person may do: tell them its creator or a workspace admin assigns it in Connections → Services → the connection's Settings → Who may use this."
+              }
+            }
+          }
+        },
+        "required": [
+          "agent_id",
+          "changes"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "object"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "change": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "recorded",
+                  "not_recorded",
+                  "unknown"
+                ]
+              },
+              "recorded": {
+                "type": "boolean"
+              },
+              "change_id": {
+                "type": "string"
+              },
+              "undoable": {
+                "type": "boolean"
+              },
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "recorded"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "agent",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "agents.add_tool",
+      "description": "Adds a tool to an agent's draft, at its newest version unless one is named. Approval stays on; only a person can turn it off.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The agent's id."
+          },
+          "tool_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+          },
+          "schema_version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "agent_id",
+          "tool_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "object"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "change": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "recorded",
+                  "not_recorded",
+                  "unknown"
+                ]
+              },
+              "recorded": {
+                "type": "boolean"
+              },
+              "change_id": {
+                "type": "string"
+              },
+              "undoable": {
+                "type": "boolean"
+              },
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "recorded"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "agent",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "agents.remove_tool",
+      "description": "Removes a tool from an agent's draft.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The agent's id."
+          },
+          "tool_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+          }
+        },
+        "required": [
+          "agent_id",
+          "tool_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "object"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "change": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "recorded",
+                  "not_recorded",
+                  "unknown"
+                ]
+              },
+              "recorded": {
+                "type": "boolean"
+              },
+              "change_id": {
+                "type": "string"
+              },
+              "undoable": {
+                "type": "boolean"
+              },
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "recorded"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "agent",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "agents.lock",
+      "description": "Acquires, renews or releases the edit lock of an agent's draft for the user.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The agent's id."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "acquire",
+              "renew",
+              "release"
+            ]
+          }
+        },
+        "required": [
+          "agent_id",
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "held": {
+            "type": "boolean"
+          },
+          "lock": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "held"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "tools.find",
+      "description": "Searches the tool catalogue by text, source, effect or connection kind. One call answers three groups: matching tools (items), the general web tools (general: web.fetch, http.get, http.request), and API catalogue entries that can be added (catalogue), each with the operations still addable without a connection (addable_public) or with one (addable_with_connection) and the imports it already has. Use a tool that exists; add from the catalogue only what is missing, preferring a public import; fall back to a general web tool when no entry fits. In a workflow, a tool.call step reaches a site only through the connection it names (connection_id): a connection's own tool, or http.get and http.request with a path under an HTTP connection. With no connection it reaches no site: start the workflow with trigger.watcher (source rss reads a feed) or give the tool to an agent and use an agent step.",
+      "schema_version": 2,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "builtin",
+              "extension",
+              "mcp",
+              "openapi"
+            ]
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write_act"
+            ]
+          },
+          "connection_kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "general": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "catalogue": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "catalogue_unavailable": {
+            "type": "string",
+            "description": "The code the API catalogue search was refused with: the catalogue could not be searched, which is not the same as no entry matching."
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "effect": "read"
+    },
+    {
+      "name": "tools.describe",
+      "description": "Reads one tool, or one schema version of it, with its input and output schemas.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "tool_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+          },
+          "schema_version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "tool_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "apis.describe",
+      "description": "Reads one API catalogue entry: its operations (key, method, path, summary, effect, and whether each needs a connection), the connection kinds it accepts, its settings_revision and the imports the workspace already has.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "description": "The catalogue entry's slug, as tools.find answered it."
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "entry"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "connections.list",
+      "description": "Lists the tenant's connections (no secrets), or the kinds of connection that can be set up. A connection with assignment_required true is restricted: an agent or workflow may use it only once a person has assigned it, and its who_may_use says where.",
+      "schema_version": 3,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "kinds": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^conn_[0-9a-f]{32}$"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "kind": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ok",
+                        "needs_attention",
+                        "untested"
+                      ]
+                    },
+                    "settings": {
+                      "type": "object",
+                      "properties": {
+                        "base_url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "maxLength": 2000
+                        },
+                        "header_name": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "maxLength": 2000
+                        },
+                        "imap_host": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "maxLength": 2000
+                        },
+                        "repository": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "maxLength": 2000
+                        },
+                        "smtp_host": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "maxLength": 2000
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "secret_hosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "maxItems": 200
+                    },
+                    "enters_box": {
+                      "type": "boolean"
+                    },
+                    "last_tested_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "maxLength": 40
+                    },
+                    "last_used_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "maxLength": 40
+                    },
+                    "created_by": {
+                      "type": "string",
+                      "pattern": "^[a-z]{2,5}_[0-9a-f]{32}$"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "maxLength": 40
+                    },
+                    "assignment_required": {
+                      "type": "boolean"
+                    },
+                    "allows_imported_operations": {
+                      "type": "boolean"
+                    },
+                    "limits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "method": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2000
+                          },
+                          "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2000
+                          },
+                          "query_keys": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000
+                            },
+                            "maxItems": 200
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "maxItems": 200
+                    },
+                    "who_may_use": {
+                      "type": "string",
+                      "enum": [
+                        "Restricted: only the agents and workflows a person has assigned it to may use it. You cannot assign it, and you cannot see what the person may do. Its creator or a workspace admin assigns it in Connections → Services → the connection's Settings → Who may use this."
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "auth_method": {
+                      "type": "string",
+                      "enum": [
+                        "api_key",
+                        "oauth",
+                        "basic",
+                        "ssh_key",
+                        "aws_key_pair"
+                      ]
+                    },
+                    "secret_fields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "maxItems": 200
+                    },
+                    "settings": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "maxItems": 200
+                    },
+                    "secret_hosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "maxItems": 200
+                    },
+                    "hosts_from": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "maxItems": 200
+                    },
+                    "delivery": {
+                      "type": "string",
+                      "enum": [
+                        "brokered",
+                        "injected"
+                      ]
+                    },
+                    "mintable": {
+                      "type": "boolean"
+                    },
+                    "can_enter_box": {
+                      "type": "boolean"
+                    },
+                    "setup_needed": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "oauth_app",
+                          "public_https_address",
+                          "mail_route"
+                        ]
+                      },
+                      "maxItems": 10
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ]
+      },
+      "effect": "read"
+    },
+    {
+      "name": "connections.request_setup",
+      "description": "Asks the user to connect an account of a kind; the build waits until they connect it or decline. Call again with the action id to read the answer.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "connection_kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "Why, in plain words, for the person who answers."
+          },
+          "action_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The pending action's id, from this tool's earlier answer, once the person has answered."
+          }
+        },
+        "required": [
+          "connection_kind"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting_for_person",
+              "connected",
+              "rejected",
+              "expired",
+              "cancelled"
+            ]
+          },
+          "action_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "agents.request_test_run",
+      "description": "Asks a person to approve a test run of the agent's draft. Call again with the action id once they answer; the test run starts only after an approval. An answer of approved means it was approved automatically when asked, with nobody asked: call again with the action id at once, and never tell the person it waits for them.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The agent's id."
+          },
+          "input": {
+            "type": "object"
+          },
+          "thread_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "Why, in plain words, for the person who answers."
+          },
+          "action_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The pending action's id, from this tool's earlier answer, once the person has answered."
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting_for_approval",
+              "approved",
+              "done",
+              "already_used",
+              "rejected",
+              "expired",
+              "cancelled"
+            ]
+          },
+          "action_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "result": {
+            "type": "object"
+          },
+          "approved_by": {
+            "type": "string",
+            "enum": [
+              "person",
+              "automatically"
+            ]
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "agents.request_publish",
+      "description": "Asks a person to approve publishing the agent's draft. It first reads the draft's latest test run itself: while that run has not ended, or when it ended without succeeding, no card is created and the answer is test_not_passed with that run and what to do; read it with runs.get and tell the person first. The card shows only the revision and that test run as the platform read them. Call again with the action id once they answer; it publishes only after an approval, at the revision they approved, and only if the latest test run has still succeeded. An answer of approved means it was approved automatically when asked, with nobody asked: call again with the action id at once, and never tell the person it waits for them.",
+      "schema_version": 2,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The agent's id."
+          },
+          "action_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The pending action's id, from this tool's earlier answer, once the person has answered."
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting_for_approval",
+              "approved",
+              "done",
+              "already_used",
+              "rejected",
+              "expired",
+              "cancelled",
+              "test_not_passed"
+            ]
+          },
+          "action_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "result": {
+            "type": "object"
+          },
+          "approved_by": {
+            "type": "string",
+            "enum": [
+              "person",
+              "automatically"
+            ]
+          },
+          "test_run": {
+            "type": "object",
+            "properties": {
+              "run_id": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "ended_at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "run_id",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "runs.get",
+      "description": "Reads one run, or lists runs of an agent or by status. With run_id and wait_s it waits for the run to end, up to wait_s seconds, and answers ended true once it has: after asking for a test run, call it with wait_s 60 until ended is true, and tell the person the result in the same turn. Why a run failed, with the tool's code, is in its run.step.failed or run.engine.failed event: read it with runs.events.",
+      "schema_version": 3,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The run's id."
+          },
+          "wait_s": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60,
+            "description": "Wait up to this many seconds for the run to end before answering; the answer's ended says whether it has. Use it after starting a test run, instead of reading the run again and again."
+          },
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The agent's id."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "starting",
+              "running",
+              "waiting",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "timed_out"
+            ]
+          },
+          "parent_run_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "A parent run's id."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "runs.events",
+      "description": "Reads a page of a run's events, oldest first, for explaining what it did. To read only the events that came later, call again with after set to this answer's next_after.",
+      "schema_version": 2,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The run's id."
+          },
+          "after": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 39,
+            "pattern": "^[0-9]{1,19}\\.[0-9]{1,19}$",
+            "description": "Read only the events after this position: the next_after of an earlier answer for this run, never an event id. Leave it out to read from the first event."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "next_after": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "effect": "read"
+    },
+    {
+      "name": "onboarding.ask",
+      "description": "Records that the onboarding wizard asks the user one more question (at most five), with any answers known so far.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "user_type": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "technical_level": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "goals": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "profile": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "onboarding.save_profile",
+      "description": "Saves the user's onboarding answers, or that they skipped the wizard. The save that ends the wizard also carries one suggestion of what the person should build first, made from their answers: kind agent or workflow, a one-line title naming something from the answers, and the request the builder will be sent as its first message. Send the answers and the suggestion in this one call.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "user_type": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "technical_level": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "goals": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "skipped": {
+            "type": "boolean"
+          },
+          "suggestion": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "workflow"
+                ]
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120,
+                "pattern": "\\S"
+              },
+              "request": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000,
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "request"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "profile": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "workflows.create",
+      "description": "Creates a new, empty draft workflow; the user holds its edit lock.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "workflow": {
+            "type": "object"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "change": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "recorded",
+                  "not_recorded",
+                  "unknown"
+                ]
+              },
+              "recorded": {
+                "type": "boolean"
+              },
+              "change_id": {
+                "type": "string"
+              },
+              "undoable": {
+                "type": "boolean"
+              },
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "recorded"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "workflow",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "workflows.get",
+      "description": "Reads a workflow's draft as it is now: its nodes, edges, settings, revision and graph problems. Start every turn with it.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The workflow's id."
+          }
+        },
+        "required": [
+          "workflow_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "workflow": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "workflow"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "workflows.add_node",
+      "description": "Adds one node to the draft graph. The kind and its default mode come from node_kinds.list; settings follow the kind's settings schema. A tool.call step reaches a site only through the connection_id in its settings; do not add one with rss.read, web.fetch or a url. Use trigger.watcher (source rss) or an agent step for those.",
+      "schema_version": 2,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The workflow's id."
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "description": "A name unique in the graph: lowercase letters, digits and _."
+          },
+          "kind": {
+            "type": "object",
+            "properties": {
+              "slug": {
+                "type": "string",
+                "pattern": "^[a-z]+\\.[a-z_]+$"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "slug",
+              "version"
+            ],
+            "additionalProperties": false
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "per_item",
+              "all_items"
+            ]
+          },
+          "settings": {
+            "type": "object"
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          },
+          "on_error": {
+            "type": "string",
+            "enum": [
+              "stop",
+              "continue",
+              "error_edge"
+            ]
+          },
+          "always_run": {
+            "type": "boolean"
+          },
+          "retry": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "workflow_id",
+          "node_id",
+          "kind",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "workflow": {
+            "type": "object"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "change": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "recorded",
+                  "not_recorded",
+                  "unknown"
+                ]
+              },
+              "recorded": {
+                "type": "boolean"
+              },
+              "change_id": {
+                "type": "string"
+              },
+              "undoable": {
+                "type": "boolean"
+              },
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "recorded"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "workflow",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "workflows.remove_node",
+      "description": "Removes one node from the draft graph, and every edge into or out of it.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The workflow's id."
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        },
+        "required": [
+          "workflow_id",
+          "node_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "workflow": {
+            "type": "object"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "change": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "recorded",
+                  "not_recorded",
+                  "unknown"
+                ]
+              },
+              "recorded": {
+                "type": "boolean"
+              },
+              "change_id": {
+                "type": "string"
+              },
+              "undoable": {
+                "type": "boolean"
+              },
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "recorded"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "workflow",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "workflows.connect_nodes",
+      "description": "Connects an output port of one node to an input port of another, optionally with a mapping of fields.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The workflow's id."
+          },
+          "from_node": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "description": "The node the edge leaves."
+          },
+          "to_node": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "description": "The node the edge enters."
+          },
+          "from_port": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "description": "The output port; main when left out."
+          },
+          "to_port": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "description": "The input port; main when left out."
+          },
+          "mapping": {
+            "type": "object",
+            "maxProperties": 100,
+            "propertyNames": {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "description": "Field name -> a CEL expression, or a text with {{ }} holes. Into an agent step: task is the message. For an agent whose input_schema (agents.get) has properties, the mapping on the connection INTO the agent step is ONE field named input whose CEL expression is a map literal of those fields, e.g. input = {\"title\": item.title, \"summary\": item.summary}; never keys like input.title (refused), no task, and no separate step that builds them."
+          }
+        },
+        "required": [
+          "workflow_id",
+          "from_node",
+          "to_node"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "workflow": {
+            "type": "object"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "change": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "recorded",
+                  "not_recorded",
+                  "unknown"
+                ]
+              },
+              "recorded": {
+                "type": "boolean"
+              },
+              "change_id": {
+                "type": "string"
+              },
+              "undoable": {
+                "type": "boolean"
+              },
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "recorded"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "workflow",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "workflows.disconnect",
+      "description": "Removes the edges from one node to another; only those on the given ports when ports are named.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The workflow's id."
+          },
+          "from_node": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "description": "The node the edge leaves."
+          },
+          "to_node": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "description": "The node the edge enters."
+          },
+          "from_port": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "description": "The output port; main when left out."
+          },
+          "to_port": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "description": "The input port; main when left out."
+          }
+        },
+        "required": [
+          "workflow_id",
+          "from_node",
+          "to_node"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "workflow": {
+            "type": "object"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "change": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "recorded",
+                  "not_recorded",
+                  "unknown"
+                ]
+              },
+              "recorded": {
+                "type": "boolean"
+              },
+              "change_id": {
+                "type": "string"
+              },
+              "undoable": {
+                "type": "boolean"
+              },
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "recorded"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "workflow",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "workflows.set_mapping",
+      "description": "Sets where expressions sit: an edge's mapping of fields, or one setting of a node (a mapping's fields, a condition, a text with holes). An empty mapping clears an edge's. Into an agent step: task is the message. For an agent whose input_schema (agents.get) has properties, the mapping on the connection INTO the agent step is ONE field named input whose CEL expression is a map literal of those fields, e.g. input = {\"title\": item.title, \"summary\": item.summary}; never keys like input.title (refused), no task, and no separate step that builds them.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The workflow's id."
+          },
+          "edge": {
+            "type": "object",
+            "properties": {
+              "from_node": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$",
+                "description": "The node the edge leaves."
+              },
+              "to_node": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$",
+                "description": "The node the edge enters."
+              },
+              "from_port": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]{0,63}$",
+                "description": "The output port; main when left out."
+              },
+              "to_port": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]{0,63}$",
+                "description": "The input port; main when left out."
+              }
+            },
+            "required": [
+              "from_node",
+              "to_node"
+            ],
+            "additionalProperties": false
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "setting": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "description": "The node setting to set; fields when left out."
+          },
+          "value": {
+            "description": "An object of fields (a mapping), a CEL condition or holed text, or a list of CEL expressions. For a node, an object is stored as the setting's mapping.",
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              {
+                "type": "object",
+                "maxProperties": 100,
+                "propertyNames": {
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                },
+                "description": "Field name -> a CEL expression, or a text with {{ }} holes. Into an agent step: task is the message. For an agent whose input_schema (agents.get) has properties, the mapping on the connection INTO the agent step is ONE field named input whose CEL expression is a map literal of those fields, e.g. input = {\"title\": item.title, \"summary\": item.summary}; never keys like input.title (refused), no task, and no separate step that builds them."
+              },
+              {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              }
+            ]
+          }
+        },
+        "required": [
+          "workflow_id",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "workflow": {
+            "type": "object"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "change": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "recorded",
+                  "not_recorded",
+                  "unknown"
+                ]
+              },
+              "recorded": {
+                "type": "boolean"
+              },
+              "change_id": {
+                "type": "string"
+              },
+              "undoable": {
+                "type": "boolean"
+              },
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "recorded"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "workflow",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "workflows.check_expression",
+      "description": "Checks an expression with the platform: its problems and their positions, and, when an item is named by reference (a pinned sample, or a run's node) and there are none, its value. Name one source per call. workflow_id and node_id: the draft step the expression is written for; when the step before it declares its output, a field that step does not receive is expression.field_missing, and its available list names the fields that exist. run_id and node_id: evaluates it on one output item of that step in that run (item_index, default 0; scope items for all of them); a run's preview fills only item or items, never node, so check an expression that reads node.<step> with workflow_id and node_id. node.<step> is the list of that step's output items, not one item: read one with node.<step>[0].field. With no source only the syntax is checked. Never send item data.",
+      "schema_version": 3,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "expression": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "sample_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "A pinned sample to evaluate against."
+          },
+          "workflow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "With node_id: check against what reaches that step of this workflow's draft, from the declared output of the step before it."
+          },
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "With node_id: a run, and the step in it whose output item to evaluate against (only item or items are filled)."
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "item_index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "item",
+              "items"
+            ]
+          },
+          "scope_shape": {
+            "type": "object",
+            "description": "The shape of item, items, node and vars to check against, when no item is named."
+          }
+        },
+        "required": [
+          "expression"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "type": {
+            "type": "string"
+          },
+          "preview": {
+            "type": "object"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "problems"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "node_kinds.list",
+      "description": "Lists the installed node kinds: each kind's group, ports, modes, default mode and settings schema, and output_shape: the fields of each item the kind outputs (output_shape_variants by setting, such as a watcher's source). Map only fields an output shape or a real sample has.",
+      "schema_version": 2,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "group": {
+            "type": "string",
+            "enum": [
+              "trigger",
+              "agent",
+              "logic",
+              "data",
+              "tool",
+              "human",
+              "output"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "recipes.find",
+      "description": "Searches the platform's recipes with a task in plain words, such as \"read an RSS feed in a workflow\", \"produce a downloadable CSV\" or \"run something every hour\". Each recipe answered names the node kinds and tools to combine, the steps in order, the limits (what does not work, and why), each kind's own description and a minimal example graph, best first. index lists every recipe, so an empty items means only that these words matched none: search again with other words, or read node_kinds.list. Call it before you build a workflow, or give an agent something, you have not built in this conversation, and follow the recipe's steps and limits.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The task in plain words, in any language."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          }
+        },
+        "required": [
+          "q"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "index": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "items",
+          "index"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "workflows.lock",
+      "description": "Acquires, renews or releases the edit lock of a workflow's draft for the user.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The workflow's id."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "acquire",
+              "renew",
+              "release"
+            ]
+          }
+        },
+        "required": [
+          "workflow_id",
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "held": {
+            "type": "boolean"
+          },
+          "lock": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "held"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "workflows.request_test_run",
+      "description": "Asks a person to approve one test run of the draft with this input. Leave input out for a workflow that starts from a feed or a schedule: the test then uses the trigger's real sample, fetched when it starts. Call again with the action id and the same input once they answer; it starts the run only after an approval. An answer of approved means it was approved automatically when asked, with nobody asked: call again with the action id at once, and never tell the person it waits for them. A step that uses a published agent (agent.published) runs that agent's published version: publish the agent first (agents.request_publish), then ask for the test.",
+      "schema_version": 2,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The workflow's id."
+          },
+          "input": {
+            "type": "object"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "Why, in plain words, for the person who answers."
+          },
+          "action_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The pending action's id, from this tool's earlier answer, once the person has answered."
+          }
+        },
+        "required": [
+          "workflow_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting_for_approval",
+              "approved",
+              "done",
+              "already_used",
+              "rejected",
+              "expired",
+              "cancelled"
+            ]
+          },
+          "action_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "result": {
+            "type": "object"
+          },
+          "approved_by": {
+            "type": "string",
+            "enum": [
+              "person",
+              "automatically"
+            ]
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "workflows.request_publish",
+      "description": "Asks a person to approve publishing the workflow's draft. It first reads the draft's latest test run itself: with no test run, while that run has not ended, or when it ended without succeeding, no card is created and the answer is test_not_passed with that run and what to do; read it with runs.get and tell the person first. The card shows only the revision and that test run as the platform read them. Call again with the action id once they answer; it publishes only after an approval, at the revision they approved, and only if the latest test run has still succeeded. An answer of approved means it was approved automatically when asked, with nobody asked: call again with the action id at once, and never tell the person it waits for them. For a workflow that runs by itself (a schedule, watcher, webhook or email trigger) it also reads whether any step's call will stop and wait for a person on every run; if so, no card is created and the answer is runs_will_wait with each step, tool and fix: tell the person before anything is published and ask them, and call again with runs_wait_accepted set to that answer's accept_with only once they want it published anyway. The card then says every run waits.",
+      "schema_version": 3,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The workflow's id."
+          },
+          "action_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The pending action's id, from this tool's earlier answer, once the person has answered."
+          },
+          "runs_wait_accepted": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "description": "The accept_with of a runs_will_wait answer, sent only after you told the person that every run will stop and wait for an approval and they want it published anyway. Any other value, or a draft that changed since, is asked about again."
+          }
+        },
+        "required": [
+          "workflow_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting_for_approval",
+              "approved",
+              "done",
+              "already_used",
+              "rejected",
+              "expired",
+              "cancelled",
+              "test_not_passed",
+              "runs_will_wait"
+            ]
+          },
+          "action_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "result": {
+            "type": "object"
+          },
+          "approved_by": {
+            "type": "string",
+            "enum": [
+              "person",
+              "automatically"
+            ]
+          },
+          "test_run": {
+            "type": "object",
+            "properties": {
+              "run_id": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "ended_at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "run_id",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          "note": {
+            "type": "string"
+          },
+          "waits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "step": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "agent_id": {
+                  "type": "string"
+                },
+                "fix": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "step",
+                "fix"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "accept_with": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "workflows.request_triggers",
+      "description": "Asks a person to approve starting (enabled true) or stopping (enabled false) every trigger of a published workflow's live version: its schedules, watchers, webhooks and email. It neither publishes nor stops the workflow. Call again with the same workflow and enabled, and the action id, once they answer; it starts or stops only after an approval, and only the version they approved. An answer of approved means it was approved automatically when asked, with nobody asked: call again with the action id at once, and never tell the person it waits for them.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The workflow's id."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "true to start the triggers, false to stop them."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "Why, in plain words, for the person who answers."
+          },
+          "action_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The pending action's id, from this tool's earlier answer, once the person has answered."
+          }
+        },
+        "required": [
+          "workflow_id",
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting_for_approval",
+              "approved",
+              "done",
+              "already_used",
+              "rejected",
+              "expired",
+              "cancelled"
+            ]
+          },
+          "action_id": {
+            "type": "string"
+          },
+          "result": {
+            "type": "object"
+          },
+          "approved_by": {
+            "type": "string",
+            "enum": [
+              "person",
+              "automatically"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "apis.request_add",
+      "description": "Asks a person to approve adding operations of an API catalogue entry to the workspace as tools. Name only the operations the request needs, never the whole entry, and no connection unless a chosen operation needs one (when one does and the person has none, use connections.request_setup first). Name the agent or workflow it is for. Call again with the action id and the same slug, operations, connection and target once they answer; it imports only after an approval. An answer of approved means it was approved automatically when asked, with nobody asked: call again with the action id at once, and never tell the person it waits for them. Then add the new tools to the draft as any tool.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "description": "The catalogue entry's slug, as tools.find answered it."
+          },
+          "operations": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "description": "The operation keys to add, as apis.describe or tools.find answered them: the fewest the request needs."
+          },
+          "settings_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The entry's settings_revision, as tools.find or apis.describe answered it. Required on the first call."
+          },
+          "connection_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The connection the operations run through; omit it when every chosen operation works without one."
+          },
+          "for_target_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The agent or workflow the API is for."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "Why, in plain words, for the person who answers."
+          },
+          "action_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The pending action's id, from this tool's earlier answer, once the person has answered."
+          }
+        },
+        "required": [
+          "slug",
+          "operations"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting_for_approval",
+              "approved",
+              "done",
+              "rejected",
+              "expired",
+              "cancelled"
+            ]
+          },
+          "action_id": {
+            "type": "string"
+          },
+          "result": {
+            "type": "object"
+          },
+          "approved_by": {
+            "type": "string",
+            "enum": [
+              "person",
+              "automatically"
+            ]
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "providers.list_models",
+      "description": "Lists the models the workspace's AI providers offer, with what each can do and its price. Use it before changing an agent's model: cheaper_than, with the model set now, answers only models whose input and output prices are both known, neither higher and at least one lower. Without it nothing here says which model is cheaper: the order is for reading. Without provider_id it also lists the workspace's providers, to resolve a name to its exact provider_id. A next_cursor that is not null means there are more models.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "model_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "The exact, whole model name."
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Words to look for in model and provider names. It filters, and any word matches: never resolve a provider's name with it."
+          },
+          "cheaper_than": {
+            "type": "object",
+            "description": "The model to compare with.",
+            "properties": {
+              "provider_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "model_name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "provider_id",
+              "model_name"
+            ],
+            "additionalProperties": false
+          },
+          "capability": {
+            "type": "string",
+            "enum": [
+              "tools",
+              "images",
+              "long_context",
+              "reasoning_modes",
+              "structured_output_native",
+              "embeddings"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 20
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "provider_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "provider_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "provider_status": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "model_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tools": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "images": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "reasoning_modes": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "structured_output_native": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "embeddings": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "context_window": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "price_per_million_input": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "US dollars per million input tokens. null is not known, which is not free; 0 is free."
+                },
+                "price_per_million_output": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "US dollars per million output tokens. null is not known, which is not free; 0 is free."
+                },
+                "price_known": {
+                  "type": "boolean",
+                  "description": "True only when both rates are known."
+                }
+              },
+              "required": [
+                "provider_id",
+                "provider_name",
+                "provider_status",
+                "model_name",
+                "price_per_million_input",
+                "price_per_million_output",
+                "price_known"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Not null: the list is not complete."
+          },
+          "reference": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "provider_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "provider_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "provider_status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "model_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tools": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "images": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "reasoning_modes": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "structured_output_native": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "embeddings": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "context_window": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "price_per_million_input": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "US dollars per million input tokens. null is not known, which is not free; 0 is free."
+              },
+              "price_per_million_output": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "US dollars per million output tokens. null is not known, which is not free; 0 is free."
+              },
+              "price_known": {
+                "type": "boolean",
+                "description": "True only when both rates are known."
+              }
+            },
+            "required": [
+              "provider_id",
+              "provider_name",
+              "provider_status",
+              "model_name",
+              "price_per_million_input",
+              "price_per_million_output",
+              "price_known"
+            ],
+            "additionalProperties": false,
+            "description": "The cheaper_than model's own row; null when the workspace does not list it."
+          },
+          "empty_because": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "no_provider",
+              "reference_price_unknown",
+              "no_models",
+              "no_match",
+              null
+            ],
+            "description": "Why there are no models, only with cheaper_than. null with no models after a cursor is the end of the list."
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "provider_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "provider_id",
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "providers_more": {
+            "type": "boolean",
+            "description": "True: the workspace has more providers than are listed."
+          }
+        },
+        "required": [
+          "models",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    }
+  ]
+}

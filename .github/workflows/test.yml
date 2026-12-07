@@ -1,0 +1,128 @@
+name: Test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+    # Drafts: required jobs fail at once and the rest skip; `ready_for_review` starts the run
+    # that counts, and `converted_to_draft` stops an earlier green result standing for the head.
+    types: [ opened, synchronize, reopened, ready_for_review, converted_to_draft ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      # Required check: a skip would count as passing, so on a draft it fails here, before
+      # any work. Marking the pull request ready starts the run that counts.
+      - name: A draft runs this check when it is marked ready
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+        run: |
+          echo "This pull request is a draft. test runs when it is marked ready for review."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0   # the merge base of the range must be reachable
+
+      # UNGATED ON PURPOSE, and the one step in this job that must never carry a condition.
+      #
+      # Its subject is "a markdown path nobody has classified yet": `*.md` is light by extension
+      # and the classifier's deny list is a set of known-heavy prefixes, so markdown in a NEW
+      # top-level directory -- `prompts/system.md`, a runtime asset -- falls through to light. On
+      # the very pull request that adds such a path the classifier answers documentation-only, so
+      # gating this step on that answer would switch the guard off by exactly the condition it
+      # exists to detect: the suite would skip and the inventory would never execute.
+      #
+      # It costs nothing to leave ungated: standard library, this checkout's own copy of the
+      # classifier and git, with no dependency install. It reads THIS tree's rules rather than the
+      # base revision's, because the question is about the tree being proposed; a pull request
+      # cannot relax those rules to dodge it, since editing the classifier or its test is a `*.py`
+      # change and heavy by extension, so everything runs for it anyway.
+      - name: Every markdown path in the tree is classified deliberately
+        run: python3 -I scripts/ci_docs_only.py --inventory
+
+      # Whether this change is documentation-only (#698). Every step below reads the answer and
+      # skips on a documentation-only PULL REQUEST. On a push to main every step runs whatever the
+      # answer is, and on a dispatch there is no range so the answer is `false` and they all run.
+      #
+      # THE DECISION IS MADE INSIDE THIS JOB, in a step, rather than in a separate `changes` job
+      # the way image.yml's two image jobs read it. `test` is a required check, and a skipped
+      # required check counts as passing, so this job must always run and always report:
+      #
+      #   * it may carry no job-level `if:` at all -- tests/test_ci_draft_gate.py refuses one on a
+      #     required job (#70), because any job-level condition is a way for it to skip;
+      #   * so it cannot carry `needs: changes` either. A job whose `needs` dependency failed or
+      #     skipped is skipped with it unless a job-level `if:` keeps it alive, and that `if:` is
+      #     the thing the line above forbids.
+      #
+      # So `test` always runs, always reports a real result, and merely does nothing expensive when
+      # the change is documentation. The saving is the whole body of the job -- the dependency
+      # install, ruff, mypy and pytest -- not the runner minute it takes to decide.
+      #
+      # EVERY step gate below carries `github.event_name != 'pull_request' ||` as its first
+      # clause, exactly as the job-level gate does, so **only a pull request can ever skip**. It
+      # is not decoration: on a push to main `BASE` is `github.event.before`, so the classifier
+      # answers a real range, and a documentation-only push would otherwise skip the whole job.
+      # Measured before the clause was added: a push of one `docs/index.md` line answered
+      # `docs_only=true` and every step gate evaluated false, so a push to the protected branch
+      # ran LESS than a pull request to it. `main` is the one ref that must always be fully
+      # tested, and the ticket's rule is that a push is never gated.
+      #
+      # The rules are in scripts/ci_docs_only.py, unit-tested in tests/test_ci_docs_only.py. The
+      # classifier is taken from the BASE revision, never from this checkout, which is the pull
+      # request's own tree: a pull request that could edit the classifier could skip its own
+      # checks. Every way of not knowing -- no range, no classifier at the base, a failed diff, an
+      # empty diff, any error -- answers `false`, and everything below runs.
+      - name: Is this change documentation-only?
+        id: decide
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'push' && github.sha || '' }}
+        run: |
+          cls="$RUNNER_TEMP/ci_docs_only.py"
+          rm -f "$cls"
+          if [ -z "$BASE" ] || ! git show "$BASE:scripts/ci_docs_only.py" > "$cls" 2>/dev/null; then
+            echo "heavy  <no classifier at the base revision '$BASE': cannot tell, so run>"
+            echo "docs_only=false"
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 -I "$cls" "$BASE" "$HEAD"
+
+      # oaf-kernel is private; a read-only deploy key on it is stored here as a secret.
+      - if: ${{ github.event_name != 'pull_request' || steps.decide.outputs.docs_only != 'true' }}
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.OAF_KERNEL_DEPLOY_KEY }}
+      - if: ${{ github.event_name != 'pull_request' || steps.decide.outputs.docs_only != 'true' }}
+        uses: ./.github/actions/github-host-keys
+      - if: ${{ github.event_name != 'pull_request' || steps.decide.outputs.docs_only != 'true' }}
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - if: ${{ github.event_name != 'pull_request' || steps.decide.outputs.docs_only != 'true' }}
+        run: uv python install 3.12
+      - if: ${{ github.event_name != 'pull_request' || steps.decide.outputs.docs_only != 'true' }}
+        run: uv sync --frozen
+      # The tests run kernel code and a real git client: the deploy key leaves the agent first.
+      - if: ${{ github.event_name != 'pull_request' || steps.decide.outputs.docs_only != 'true' }}
+        run: ssh-add -D
+      - if: ${{ github.event_name != 'pull_request' || steps.decide.outputs.docs_only != 'true' }}
+        run: uv run ruff check .
+      - if: ${{ github.event_name != 'pull_request' || steps.decide.outputs.docs_only != 'true' }}
+        run: uv run ruff format --check .
+      - if: ${{ github.event_name != 'pull_request' || steps.decide.outputs.docs_only != 'true' }}
+        run: uv run mypy src
+      # tests/contract is the kernel's ToolRunnerSuite; the contract plugin allows it no skip.
+      # The tools' tests need git on PATH (the fake forge serves through git http-backend).
+      - if: ${{ github.event_name != 'pull_request' || steps.decide.outputs.docs_only != 'true' }}
+        run: git --version
+      - if: ${{ github.event_name != 'pull_request' || steps.decide.outputs.docs_only != 'true' }}
+        run: uv run pytest -q -rs

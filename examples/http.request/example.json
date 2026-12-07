@@ -1,0 +1,8 @@
+{
+  "url": "https://example.com/hooks/build",
+  "method": "POST",
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "body": "{\"ref\": \"main\"}"
+}

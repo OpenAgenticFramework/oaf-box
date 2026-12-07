@@ -1,0 +1,246 @@
+name: Release
+# Signs the platform tool packages oaf/builtin and oaf/assistant, and builds the two images that
+# carry oaf/builtin: the box image (P3-1c) and the workflow box image (P4-4c, oaf-box#35), both
+# pushed by digest. oaf/assistant is carried by no image: it is a platform package an installation
+# stores and an assistant run pins and mounts through the runner (M15 section 3, *The
+# `oaf/assistant` package*; oaf-orchestrator#6), so it leaves this workflow as a signed mount only.
+#
+# Runs only when a maintainer publishes a release: signing with the platform root is a release
+# step, and a dispatch must not be able to publish (ADR 0021 point 9). The root's private key is
+# the repository secret OAF_PLATFORM_ROOT_KEY (Ed25519, PEM), held by the `release` environment
+# and given to the one signing step as an environment variable: never a file, an argument or a
+# log line. Its public fingerprint is the repository variable OAF_PLATFORM_ROOT_FINGERPRINT, the
+# value the glue release.yaml ships as platform_root_fingerprint (ruling P3S-1).
+#
+# The workflow image is published here and not on a push to main (where image.yml publishes the
+# diagnostic image) because it carries the signed built-ins: an image built on main could only
+# carry a throwaway root, which no installation pins, so its entry point would refuse every start.
+# image.yml builds and tests it on every pull request and push to main and never pushes it.
+#
+# Versions (oaf-box#110). Each platform package is released at its own manifest's version
+# (oaf-extension.json), which released.json must record for exactly that content: the build refuses
+# to sign otherwise, and it takes no version from here. The two packages move independently, so the
+# release tag is not their version. The tag names the release, the two images and their digest
+# artifact; each package's artifact is named with that package's own version.
+
+on:
+  release:
+    types: [ published ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  builtin:
+    name: sign oaf/builtin and oaf/assistant, build the box and workflow images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/openagenticframework/oaf-box
+      WORKFLOW_IMAGE: ghcr.io/openagenticframework/oaf-workflow
+      ROOT_FINGERPRINT: ${{ vars.OAF_PLATFORM_ROOT_FINGERPRINT }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # The release's own version, from its tag: it names the images, never a package.
+      - name: release version
+        id: version
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          printf '%s' "$version" | grep -qxE '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?'
+          printf '%s' "$ROOT_FINGERPRINT" | grep -qxE 'sha256:[0-9a-f]{64}'
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.OAF_KERNEL_DEPLOY_KEY }}
+      - uses: ./.github/actions/github-host-keys
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv python install 3.12
+      - run: uv sync --frozen --no-dev
+
+      # Each package's version, read from its own manifest; refuses (exit 4) unless released.json
+      # records that version for this content, before the root is anywhere near this job.
+      - name: package versions
+        id: packages
+        run: |
+          set -euo pipefail
+          # Bare assignments: each takes its substitution's exit status, so errexit stops the step
+          # when the record refuses. (Inside `local`, `export` or an echo it would not.)
+          builtin=$(uv run --no-dev python -m oaf_box.builtin.build version --package builtin)
+          assistant=$(uv run --no-dev python -m oaf_box.builtin.build version --package assistant)
+          echo "oaf/builtin $builtin, oaf/assistant $assistant (release $TAG)"
+          echo "builtin=$builtin" >> "$GITHUB_OUTPUT"
+          echo "assistant=$assistant" >> "$GITHUB_OUTPUT"
+
+      # The only step that sees the root. The publisher key it certifies exists only inside it.
+      - name: sign
+        env:
+          OAF_PLATFORM_ROOT_KEY: ${{ secrets.OAF_PLATFORM_ROOT_KEY }}
+        run: |
+          set -euo pipefail
+          rm -rf dist/builtin dist/assistant
+          # Refuses before writing anything unless the secret is the root the variable names, and
+          # unless released.json records the manifest's version for this content. Each package is
+          # signed at its own manifest's version; nothing here can give it another.
+          uv run --no-dev python -m oaf_box.builtin.build release \
+            --out dist/builtin --arch x86_64 \
+            --root-fingerprint "$ROOT_FINGERPRINT"
+          # The meta assistant's tools: the same root, its own version, its own publisher key.
+          uv run --no-dev python -m oaf_box.builtin.build release --package assistant \
+            --out dist/assistant --arch x86_64 \
+            --root-fingerprint "$ROOT_FINGERPRINT"
+
+      # The signature must chain to the fingerprint every installation pins by default.
+      - name: verify
+        run: |
+          uv run --no-dev python -m oaf_box.builtin.build verify \
+            --dir dist/builtin --root-fingerprint "$ROOT_FINGERPRINT"
+          uv run --no-dev python -m oaf_box.builtin.build verify --package assistant \
+            --dir dist/assistant --root-fingerprint "$ROOT_FINGERPRINT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oaf-builtin-${{ steps.packages.outputs.builtin }}
+          path: dist/builtin
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oaf-assistant-${{ steps.packages.outputs.assistant }}
+          path: dist/assistant
+          if-no-files-found: error
+
+      - name: log in to the private GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+      - name: build the box and workflow images
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          DOCKER_BUILDKIT=1 docker build --ssh default \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            -f images/box/Dockerfile \
+            --build-arg PLATFORM_ROOT_FINGERPRINT="$ROOT_FINGERPRINT" \
+            -t "$IMAGE:$VERSION" .
+          # The workflow image from the same signed package (dist/builtin, the Dockerfile default).
+          DOCKER_BUILDKIT=1 docker build --ssh default \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            -f images/workflow/Dockerfile \
+            --build-arg PLATFORM_ROOT_FINGERPRINT="$ROOT_FINGERPRINT" \
+            -t "$WORKFLOW_IMAGE:$VERSION" .
+          ssh-add -D
+          # The commit each image was built from, asked of the image before the push: glue's
+          # propose_release.py takes release.yaml's `commit` from this label and refuses an image
+          # without it (OpenAgenticFramework#830). On a release, GITHUB_SHA is the tagged commit.
+          rev=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:$VERSION")
+          test "$rev" = "$GITHUB_SHA" || { echo "$IMAGE revision label is '$rev', not $GITHUB_SHA"; exit 1; }
+          rev=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$WORKFLOW_IMAGE:$VERSION")
+          test "$rev" = "$GITHUB_SHA" || { echo "$WORKFLOW_IMAGE revision label is '$rev', not $GITHUB_SHA"; exit 1; }
+
+      # Asked of the image before it is pushed: the entry point verifies the built-ins and then
+      # the box agent starts and answers; with a root it was not built for it refuses to start.
+      - name: the agent starts after verification, and refuses on another root
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # As the runner starts a box: a read-only root with a private, noexec /tmp tmpfs, which
+          # the entry point's verification extracts into. Without /tmp it refuses (exit 70).
+          run() { docker run --rm --read-only --cap-drop ALL \
+            --security-opt no-new-privileges:true --network none \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=0700,uid=10001 "$@"; }
+          out=$(run "$IMAGE:$VERSION" oaf-box-diagnostic --self-test)
+          test "$out" = "ok" || { echo "--self-test said: $out"; exit 1; }
+          # The default command is the agent: with no run files it waits, then says so (78).
+          set +e
+          err=$(run "$IMAGE:$VERSION" 2>&1 >/dev/null); rc=$?
+          set -e
+          echo "default command: exit $rc"
+          test "$rc" -eq 78 && printf '%s' "$err" | grep -q "oaf-box: run token unavailable"
+          # Planted: another root. The entry point must refuse before the agent runs.
+          set +e
+          out=$(run -e OAF_PLATFORM_ROOT_FINGERPRINT="sha256:$(printf '0%.0s' $(seq 64))" \
+            "$IMAGE:$VERSION" oaf-box-diagnostic --self-test 2>/dev/null); rc=$?
+          set -e
+          echo "another root: exit $rc"
+          test "$rc" -eq 70 && test -z "$out"
+          # The workflow image's entry point verifies the same way: it starts under this root and
+          # refuses another before the executor runs.
+          out=$(run "$WORKFLOW_IMAGE:$VERSION" oaf-box-diagnostic --self-test)
+          test "$out" = "ok" || { echo "workflow image --self-test said: $out"; exit 1; }
+          set +e
+          out=$(run -e OAF_PLATFORM_ROOT_FINGERPRINT="sha256:$(printf '0%.0s' $(seq 64))" \
+            "$WORKFLOW_IMAGE:$VERSION" oaf-box-diagnostic --self-test 2>/dev/null); rc=$?
+          set -e
+          echo "workflow image, another root: exit $rc"
+          test "$rc" -eq 70 && test -z "$out"
+
+      # image.yml's container tests, asked of the image about to be pushed: two containers, two
+      # users, one scratch volume; the code container has no token, no network and no host file.
+      - run: uv sync --frozen
+      - name: the workflow image's two containers
+        env:
+          OAF_WORKFLOW_IMAGE: ${{ env.WORKFLOW_IMAGE }}:${{ steps.version.outputs.version }}
+        run: uv run pytest -m image tests/image -q -rfs
+
+      # Each image's digest goes to the log, the job summary and an artifact, where the glue
+      # release.yaml reads it (ADR 0021's manifest).
+      - name: push by digest
+        id: push
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Called directly, never inside $(...): a command substitution does not inherit
+          # errexit, so a failed push there would go on to read a stale or empty digest.
+          push() {
+            docker push "$1:$VERSION"
+            pushed=$(docker image inspect --format '{{index .RepoDigests 0}}' "$1:$VERSION" | cut -d@ -f2)
+            printf '%s' "$pushed" | grep -qxE 'sha256:[0-9a-f]{64}' \
+              || { echo "no valid digest for $1 after the push: '$pushed'" >&2; exit 1; }
+            echo "pushed $1@$pushed"
+          }
+          push "$IMAGE"
+          digest=$pushed
+          push "$WORKFLOW_IMAGE"
+          workflow_digest=$pushed
+          printf 'image: `%s@%s`\nworkflow image: `%s@%s`\nroot: `%s`\n' \
+            "$IMAGE" "$digest" "$WORKFLOW_IMAGE" "$workflow_digest" "$ROOT_FINGERPRINT" \
+            >> "$GITHUB_STEP_SUMMARY"
+          printf '%s@%s\n' "$IMAGE" "$digest" > oaf-box.digest
+          printf '%s@%s\n' "$WORKFLOW_IMAGE" "$workflow_digest" > oaf-workflow.digest
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oaf-box-image-digests-${{ steps.version.outputs.version }}
+          path: |
+            oaf-box.digest
+            oaf-workflow.digest
+          if-no-files-found: error
+
+      - if: always()
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          rm -rf dist/builtin dist/assistant oaf-box.digest oaf-workflow.digest
+          docker image rm -f "$IMAGE:$VERSION" "$WORKFLOW_IMAGE:$VERSION" || true
+          docker logout ghcr.io || true

@@ -1,0 +1,4 @@
+{
+  "query": "from:alice@example.com newer_than:7d",
+  "max_results": 10
+}

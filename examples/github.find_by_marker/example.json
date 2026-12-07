@@ -1,0 +1,5 @@
+{
+  "repository": "acme/widgets",
+  "title": "Nightly build failed",
+  "body": "The nightly build failed on main."
+}

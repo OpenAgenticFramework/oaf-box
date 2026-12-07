@@ -1,0 +1,1530 @@
+{
+  "name": "oaf/builtin",
+  "version": "0.1.4",
+  "manifest_schema_version": 1,
+  "min_platform_version": "0.1.0",
+  "runtime": "python",
+  "architectures": [
+    "x86_64"
+  ],
+  "python": "cp312",
+  "abi": "manylinux_2_17_x86_64",
+  "tools": [
+    {
+      "name": "http.get",
+      "description": "Calls a web API with GET on a URL on one of the agent's allowed hosts, or on a path under the agent's HTTP connection, and returns the status, a few headers and the body. On a URL it follows at most 5 redirects, each to an allowed host.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 4096,
+            "pattern": "^https?://",
+            "description": "An absolute http(s) URL on one of the agent's allowed hosts."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "^/",
+            "description": "A path under the agent's HTTP connection, from /."
+          },
+          "headers": {
+            "type": "object",
+            "maxProperties": 32,
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 8192
+            },
+            "description": "Request headers. Authorization, Cookie, Proxy-Authorization and Host are set by the platform and refused here."
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "url"
+            ]
+          },
+          {
+            "required": [
+              "path"
+            ]
+          }
+        ]
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 599
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "body": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status",
+          "headers",
+          "body",
+          "truncated"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "keywords": [
+        "web",
+        "page",
+        "website",
+        "url",
+        "http",
+        "api",
+        "rest",
+        "json",
+        "fetch",
+        "download",
+        "read"
+      ]
+    },
+    {
+      "name": "http.request",
+      "description": "Calls a web API with POST, PUT, PATCH or DELETE on a URL on one of the agent's allowed hosts, or on a path under the agent's HTTP connection, with a text body or a JSON body. Follows no redirect. Never retried automatically after an unknown outcome.",
+      "schema_version": 2,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 4096,
+            "pattern": "^https?://",
+            "description": "An absolute http(s) URL on one of the agent's allowed hosts."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "^/",
+            "description": "A path under the agent's HTTP connection, from /."
+          },
+          "headers": {
+            "type": "object",
+            "maxProperties": 32,
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 8192
+            },
+            "description": "Request headers. Authorization, Cookie, Proxy-Authorization and Host are set by the platform and refused here."
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ]
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 1048576,
+            "description": "The body as text, at most 1 MiB. Not with json."
+          },
+          "json": {
+            "description": "The body as any JSON value, at most 1 MiB serialised, sent with content-type application/json unless the headers set one. Not with body."
+          }
+        },
+        "required": [
+          "method"
+        ],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "url"
+            ]
+          },
+          {
+            "required": [
+              "path"
+            ]
+          }
+        ],
+        "not": {
+          "required": [
+            "body",
+            "json"
+          ]
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 599
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "body": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status",
+          "headers",
+          "body",
+          "truncated"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act",
+      "keywords": [
+        "web",
+        "http",
+        "api",
+        "rest",
+        "json",
+        "post",
+        "send",
+        "webhook"
+      ]
+    },
+    {
+      "name": "web.fetch",
+      "description": "Reads a web page, or a public web API's JSON or text answer, from one of the agent's allowed hosts, and returns its readable text. Follows at most 5 redirects, each to an allowed host.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 4096,
+            "pattern": "^https?://",
+            "description": "An absolute http(s) URL on one of the agent's allowed hosts."
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "url",
+          "status",
+          "content_type",
+          "title",
+          "text",
+          "truncated"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "keywords": [
+        "web",
+        "page",
+        "website",
+        "url",
+        "http",
+        "api",
+        "rest",
+        "json",
+        "fetch",
+        "download",
+        "read"
+      ]
+    },
+    {
+      "name": "rss.read",
+      "description": "Reads the newest items of an RSS or Atom feed on one of the agent's allowed hosts.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 4096,
+            "pattern": "^https?://",
+            "description": "An absolute http(s) URL on one of the agent's allowed hosts."
+          },
+          "max_items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "link": {
+                  "type": "string"
+                },
+                "published": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "title",
+                "link",
+                "published",
+                "summary"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "title",
+          "items",
+          "truncated"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "gmail.search",
+      "description": "Searches the connected Gmail mailbox with a Gmail search query and returns message ids.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "max_results": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "thread_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "thread_id"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "connection_kind": "gmail"
+    },
+    {
+      "name": "gmail.read",
+      "description": "Reads one message of the connected Gmail mailbox: headers, snippet and plain-text body.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "thread_id": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "snippet": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "thread_id",
+          "from",
+          "to",
+          "subject",
+          "date",
+          "snippet",
+          "body",
+          "truncated"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "connection_kind": "gmail"
+    },
+    {
+      "name": "gmail.send",
+      "description": "Sends a plain-text email from the connected Gmail account.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 320,
+              "pattern": "^[^@\\s,<>]+@[^@\\s,<>]+$"
+            }
+          },
+          "cc": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 320,
+              "pattern": "^[^@\\s,<>]+@[^@\\s,<>]+$"
+            }
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 998,
+            "pattern": "^[^\\r\\n]*$"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 500000
+          }
+        },
+        "required": [
+          "to",
+          "subject",
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "thread_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "thread_id"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act",
+      "connection_kind": "gmail",
+      "accepts_idempotency_key": true,
+      "reconcile_operation": "gmail.find_sent"
+    },
+    {
+      "name": "gmail.find_sent",
+      "description": "Finds the message a gmail.send call with this input and idempotency key sent, if it was sent.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 320,
+              "pattern": "^[^@\\s,<>]+@[^@\\s,<>]+$"
+            }
+          },
+          "cc": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 320,
+              "pattern": "^[^@\\s,<>]+@[^@\\s,<>]+$"
+            }
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 998,
+            "pattern": "^[^\\r\\n]*$"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 500000
+          }
+        },
+        "required": [
+          "to",
+          "subject",
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "done",
+              "not_done",
+              "unknown"
+            ]
+          },
+          "result": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "connection_kind": "gmail",
+      "accepts_idempotency_key": true
+    },
+    {
+      "name": "calendar.list_events",
+      "description": "Lists events of a calendar of the connected Google account, in start order.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "calendar_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "The calendar's id; primary when omitted."
+          },
+          "time_min": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 40,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T.+)?$",
+            "description": "A date (YYYY-MM-DD) or an RFC 3339 date-time."
+          },
+          "time_max": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 40,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T.+)?$",
+            "description": "A date (YYYY-MM-DD) or an RFC 3339 date-time."
+          },
+          "max_results": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "start": {
+                  "type": "string"
+                },
+                "end": {
+                  "type": "string"
+                },
+                "html_link": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "summary",
+                "status",
+                "start",
+                "end",
+                "html_link"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "connection_kind": "google_calendar"
+    },
+    {
+      "name": "calendar.create_event",
+      "description": "Creates an event in a calendar of the connected Google account.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "calendar_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "The calendar's id; primary when omitted."
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "start": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 40,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T.+)?$",
+            "description": "A date (YYYY-MM-DD) or an RFC 3339 date-time."
+          },
+          "end": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 40,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T.+)?$",
+            "description": "A date (YYYY-MM-DD) or an RFC 3339 date-time."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "attendees": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 320
+            }
+          }
+        },
+        "required": [
+          "summary",
+          "start",
+          "end"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          },
+          "html_link": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "summary",
+          "status",
+          "start",
+          "end",
+          "html_link"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act",
+      "connection_kind": "google_calendar",
+      "accepts_idempotency_key": true,
+      "reconcile_operation": "calendar.get_event"
+    },
+    {
+      "name": "calendar.get_event",
+      "description": "Finds the event a calendar.create_event call with this input and idempotency key created, if it was created.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "calendar_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "The calendar's id; primary when omitted."
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "start": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 40,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T.+)?$",
+            "description": "A date (YYYY-MM-DD) or an RFC 3339 date-time."
+          },
+          "end": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 40,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(T.+)?$",
+            "description": "A date (YYYY-MM-DD) or an RFC 3339 date-time."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "attendees": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 320
+            }
+          }
+        },
+        "required": [
+          "summary",
+          "start",
+          "end"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "done",
+              "not_done",
+              "unknown"
+            ]
+          },
+          "result": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "connection_kind": "google_calendar",
+      "accepts_idempotency_key": true
+    },
+    {
+      "name": "github.get_issue",
+      "description": "Reads one issue of the connection's repository.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 201,
+            "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$",
+            "description": "owner/name: the connection's repository."
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999999999
+          }
+        },
+        "required": [
+          "repository",
+          "number"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "comments": {
+            "type": "integer"
+          },
+          "html_url": {
+            "type": "string"
+          },
+          "is_pull_request": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "number",
+          "title",
+          "state",
+          "body",
+          "author",
+          "labels",
+          "comments",
+          "html_url",
+          "is_pull_request"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "connection_kind": "github_token"
+    },
+    {
+      "name": "github.list_issues",
+      "description": "Lists issues of the connection's repository, newest first.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 201,
+            "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$",
+            "description": "owner/name: the connection's repository."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed",
+              "all"
+            ]
+          },
+          "per_page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "repository"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "number": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "author": {
+                  "type": "string"
+                },
+                "html_url": {
+                  "type": "string"
+                },
+                "is_pull_request": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "number",
+                "title",
+                "state",
+                "author",
+                "html_url",
+                "is_pull_request"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "issues"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "connection_kind": "github_token"
+    },
+    {
+      "name": "github.create_issue",
+      "description": "Opens an issue in the connection's repository.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 201,
+            "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$",
+            "description": "owner/name: the connection's repository."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 60000
+          }
+        },
+        "required": [
+          "repository",
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "html_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "html_url"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act",
+      "connection_kind": "github_token",
+      "accepts_idempotency_key": true,
+      "reconcile_operation": "github.find_by_marker"
+    },
+    {
+      "name": "github.comment",
+      "description": "Comments on an issue or pull request of the connection's repository.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 201,
+            "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$",
+            "description": "owner/name: the connection's repository."
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999999999
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60000
+          }
+        },
+        "required": [
+          "repository",
+          "number",
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "html_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "html_url"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act",
+      "connection_kind": "github_token",
+      "accepts_idempotency_key": true,
+      "reconcile_operation": "github.find_by_marker"
+    },
+    {
+      "name": "github.find_by_marker",
+      "description": "Finds the issue or comment a github.create_issue or github.comment call with this input and idempotency key made, if it was made.",
+      "schema_version": 1,
+      "input_schema": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "repository": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 201,
+                "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$",
+                "description": "owner/name: the connection's repository."
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "body": {
+                "type": "string",
+                "maxLength": 60000
+              }
+            },
+            "required": [
+              "repository",
+              "title"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "repository": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 201,
+                "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$",
+                "description": "owner/name: the connection's repository."
+              },
+              "number": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9999999999
+              },
+              "body": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60000
+              }
+            },
+            "required": [
+              "repository",
+              "number",
+              "body"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "done",
+              "not_done",
+              "unknown"
+            ]
+          },
+          "result": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "connection_kind": "github_token",
+      "accepts_idempotency_key": true
+    },
+    {
+      "name": "email.read",
+      "description": "Reads the newest messages of a mailbox on the agent's email connection, newest first, without marking them read.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "mailbox": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The mailbox to read; INBOX when left out."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "How many messages, at most; 10 when left out."
+          },
+          "unseen_only": {
+            "type": "boolean",
+            "description": "Only messages not yet read."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "uid": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "message_id": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string"
+                },
+                "truncated": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "uid",
+                "message_id",
+                "from",
+                "to",
+                "subject",
+                "date",
+                "body",
+                "truncated"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "connection_kind": "imap_smtp"
+    },
+    {
+      "name": "email.send",
+      "description": "Sends one plain-text email through the agent's email connection and files a copy in its sent mailbox.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 320
+            },
+            "description": "Recipient addresses, one per item."
+          },
+          "cc": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 320
+            },
+            "description": "Copy addresses, one per item."
+          },
+          "subject": {
+            "type": "string",
+            "maxLength": 998,
+            "description": "The subject line."
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 100000,
+            "description": "The plain-text body."
+          }
+        },
+        "required": [
+          "to",
+          "subject",
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "refused": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "message_id"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act",
+      "connection_kind": "imap_smtp",
+      "accepts_idempotency_key": true,
+      "reconcile_operation": "email.find_sent"
+    },
+    {
+      "name": "email.find_sent",
+      "description": "Checks whether email.send already sent this message, by the Message-ID its idempotency key gives it, in the connection's sent mailbox.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 320
+            },
+            "description": "Recipient addresses, one per item."
+          },
+          "cc": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 320
+            },
+            "description": "Copy addresses, one per item."
+          },
+          "subject": {
+            "type": "string",
+            "maxLength": 998,
+            "description": "The subject line."
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 100000,
+            "description": "The plain-text body."
+          }
+        },
+        "required": [
+          "to",
+          "subject",
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "done",
+              "not_done",
+              "unknown"
+            ]
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "message_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "refused": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "message_id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "connection_kind": "imap_smtp",
+      "accepts_idempotency_key": true
+    },
+    {
+      "name": "files.save_artifact",
+      "description": "Stores a file as one of the run's output files, so people can download it from the run: a file of the workspace (path), or text the agent made itself, such as a CSV it built (content).",
+      "schema_version": 2,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "The file's path, relative to the workspace. Give this or content."
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1048576,
+            "description": "The text to store, in place of path: for a file the agent made itself, such as a CSV it built. At most 1 MiB as UTF-8. Give exactly one of path and content; with content, name is required and content_type must be a text type (text/plain when left out)."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "^[^/\\\\\\u0000-\\u001f]+$",
+            "description": "The name people see, such as table.csv; required with content, and the file's own name when left out with path."
+          },
+          "content_type": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 255,
+            "pattern": "^[a-z0-9.+-]+/[A-Za-z0-9.+-]+$",
+            "description": "The media type, such as text/csv; application/octet-stream when left out with path, text/plain with content."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "file_id",
+          "name",
+          "content_type",
+          "size"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    }
+  ]
+}

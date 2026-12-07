@@ -7,9 +7,8 @@
 #
 # Three rules this file keeps (repo rules "Never" and 11):
 #
-#  1. **No key in a layer, a file or a log.** oaf-kernel is private, so the install reads its
-#     deploy key through BuildKit's SSH mount: the key exists for the length of one RUN and is
-#     never written to the filesystem. Build with ``docker build --ssh default``.
+#  1. **No key in a layer, a file or a log.** oaf-kernel is public and fetched over https, so the
+#     build needs no key at all.
 #  2. **The box runs unprivileged on a read-only root**: UID and GID 10001, nothing in the image
 #     writable by that user, and no bytecode written at run time. The runner mounts the only
 #     writable paths as tmpfs (/run/oaf, /tmp).
@@ -33,24 +32,18 @@ ENV UV_COMPILE_BYTECODE=0 \
 
 WORKDIR /src
 
-# git and ssh fetch the private kernel during the build only; neither reaches the runtime stage.
+# git fetches the kernel during the build only; it does not reach the runtime stage.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git openssh-client \
+ && apt-get install -y --no-install-recommends git \
  && rm -rf /var/lib/apt/lists/*
-
-# github's host key is the one thing the install needs from outside; the deploy key arrives
-# through the SSH mount below and is never part of this or any other layer.
-# github.com's pinned host keys (OpenAgenticFramework#712), never a key learnt from the network.
-COPY .github/github_known_hosts /root/.ssh/known_hosts
-RUN chmod 0700 /root/.ssh && printf 'Host github.com\n  StrictHostKeyChecking yes\n' >> /root/.ssh/config
 
 # The lock first, so a change to oaf_box's own code does not re-resolve every dependency.
 COPY pyproject.toml uv.lock ./
-RUN --mount=type=ssh uv sync --frozen --no-dev --no-install-project --no-editable
+RUN uv sync --frozen --no-dev --no-install-project --no-editable
 
 COPY src ./src
 # ``--no-editable``: the default install points at /src, which this stage leaves behind.
-RUN --mount=type=ssh uv sync --frozen --no-dev --no-editable
+RUN uv sync --frozen --no-dev --no-editable
 
 
 FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS runtime

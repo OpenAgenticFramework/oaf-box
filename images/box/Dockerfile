@@ -9,12 +9,11 @@
 # signs it with the platform root (the only holder of that key) into dist/builtin/, then builds this
 # image from that directory. No key reaches this build; only the root's public fingerprint does.
 #
-#   docker build --ssh default -f images/box/Dockerfile \
+#   docker build -f images/box/Dockerfile \
 #     --build-arg PLATFORM_ROOT_FINGERPRINT=sha256:<64 hex> .
 #
-# The same three rules as images/diagnostic/Dockerfile: no key in a layer (the private kernel is
-# read through BuildKit's SSH mount), unprivileged on a read-only root (UID and GID 10001, nothing
-# writable by that user), and bases pinned by digest.
+# The same three rules as images/diagnostic/Dockerfile: no key in a layer, unprivileged on a
+# read-only root (UID and GID 10001, nothing writable by that user), and bases pinned by digest.
 
 FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS build
 
@@ -29,18 +28,14 @@ ENV UV_COMPILE_BYTECODE=0 \
 WORKDIR /src
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git openssh-client \
+ && apt-get install -y --no-install-recommends git \
  && rm -rf /var/lib/apt/lists/*
 
-# github.com's pinned host keys (OpenAgenticFramework#712), never a key learnt from the network.
-COPY .github/github_known_hosts /root/.ssh/known_hosts
-RUN chmod 0700 /root/.ssh && printf 'Host github.com\n  StrictHostKeyChecking yes\n' >> /root/.ssh/config
-
 COPY pyproject.toml uv.lock ./
-RUN --mount=type=ssh uv sync --frozen --no-dev --no-install-project --no-editable
+RUN uv sync --frozen --no-dev --no-install-project --no-editable
 
 COPY src ./src
-RUN --mount=type=ssh uv sync --frozen --no-dev --no-editable
+RUN uv sync --frozen --no-dev --no-editable
 
 # Knowledge ingestion runs in this image (`python -m oaf_box.ingestion.task`, oaf-box#5): its
 # parsers (pypdf; Word, spreadsheets, CSV and HTML from the standard library) and the embedding

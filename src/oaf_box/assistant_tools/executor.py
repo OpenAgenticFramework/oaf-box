@@ -702,9 +702,11 @@ def _ms(started: float) -> int:
 #: reads each agent its steps call and each step tool's effect (``agents.get``,
 #: ``tools.describe``), to say before a card that every unattended run would wait for a person
 #: (OpenAgenticFramework#788); only the effect of a description is used, never its text.
+#: ``runs.get`` reads an ended run's events for its failed tool calls.
 _CROSS_READS: dict[str, frozenset[str]] = {
     "workflows.request_test_run": frozenset({"agents.get"}),
     "agents.request_publish": frozenset({"runs.get.list"}),
+    "runs.get": frozenset({"runs.events"}),
     "workflows.request_publish": frozenset({"runs.get.list", "agents.get", "tools.describe"}),
 }
 

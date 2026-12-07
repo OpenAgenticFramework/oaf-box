@@ -356,6 +356,11 @@ async def _change_draft(
 BINDING_PREFIX = "Request digest: sha256:"
 _BINDING = re.compile(r"^Request digest: sha256:([0-9a-f]{64})$", re.MULTILINE)
 _SHOWN_INPUT_CHARS = 1500
+#: Why a test run with no input is not asked for.
+NO_TEST_INPUT = (
+    'input is missing: give what the test sends the agent, as {"message": "<what the person '
+    'asked to test with>"}, or {} for an agent that needs no input'
+)
 
 
 def request_digest(body: dict[str, Any]) -> str:
@@ -374,7 +379,12 @@ async def request_test_run(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     and carries their digest, and the confirmed call is made only with input and thread key whose
     digest is that one. ``ConfirmedCall`` admits no extra field (the kernel type forbids one), so
     the digest travels in the action's description, which only its creating run and a person
-    write."""
+    write.
+
+    A new request names its input: without one the test run got none, and the agent's model
+    made up what to work on."""
+    if "action_id" not in args and "input" not in args:
+        raise Failure("tool.input_invalid", NO_TEST_INPUT)
     body = {"input": args.get("input", {})}
     body.update(pick(args, "thread_key"))
     return await _request(

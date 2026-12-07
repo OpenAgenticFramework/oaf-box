@@ -1,6 +1,6 @@
 {
   "name": "oaf/assistant",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "manifest_schema_version": 1,
   "min_platform_version": "0.1.0",
   "runtime": "python",
@@ -1061,8 +1061,8 @@
     },
     {
       "name": "agents.request_test_run",
-      "description": "Asks a person to approve a test run of the agent's draft. Call again with the action id once they answer; the test run starts only after an approval. An answer of approved means it was approved automatically when asked, with nobody asked: call again with the action id at once, and never tell the person it waits for them.",
-      "schema_version": 1,
+      "description": "Asks a person to approve a test run of the agent's draft. No test run exists until you call again with the action id once it is approved: that call starts the run and answers done with its run_id. Read the result with runs.get, with that run_id and wait_s 60. When you call again, leave input out to run the approved input. An answer of approved means it was approved automatically when asked, with nobody asked: call again with the action id at once, and never tell the person it waits for them.",
+      "schema_version": 2,
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1132,6 +1132,9 @@
             ]
           },
           "note": {
+            "type": "string"
+          },
+          "run_id": {
             "type": "string"
           }
         },
@@ -1233,8 +1236,8 @@
     },
     {
       "name": "runs.get",
-      "description": "Reads one run, or lists runs of an agent or by status. With run_id and wait_s it waits for the run to end, up to wait_s seconds, and answers ended true once it has: after asking for a test run, call it with wait_s 60 until ended is true, and tell the person the result in the same turn. Why a run failed, with the tool's code, is in its run.step.failed or run.engine.failed event: read it with runs.events.",
-      "schema_version": 3,
+      "description": "Reads one run, or lists runs of an agent, a workflow or by status. With run_id and wait_s it waits for the run to end, up to wait_s seconds, and answers ended true once it has: after a test run request answers done, call it with that answer's run_id and wait_s 60 until ended is true, and tell the person the result in the same turn. With agent_id or workflow_id and wait_s instead of run_id, it waits for that draft's latest test run. Why a run failed, with the tool's code, is in its run.step.failed or run.engine.failed event: read it with runs.events.",
+      "schema_version": 4,
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1257,6 +1260,13 @@
             "maxLength": 200,
             "pattern": "^[A-Za-z0-9_.:-]+$",
             "description": "The agent's id."
+          },
+          "workflow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The workflow's id."
           },
           "status": {
             "type": "string",
@@ -2355,8 +2365,8 @@
     },
     {
       "name": "workflows.request_test_run",
-      "description": "Asks a person to approve one test run of the draft with this input. Leave input out for a workflow that starts from a feed or a schedule: the test then uses the trigger's real sample, fetched when it starts. Call again with the action id and the same input once they answer; it starts the run only after an approval. An answer of approved means it was approved automatically when asked, with nobody asked: call again with the action id at once, and never tell the person it waits for them. A step that uses a published agent (agent.published) runs that agent's published version: publish the agent first (agents.request_publish), then ask for the test.",
-      "schema_version": 2,
+      "description": "Asks a person to approve one test run of the draft with this input. Leave input out for a workflow that starts from a feed or a schedule: the test then uses the trigger's real sample, fetched when it starts. No test run exists until you call again with the action id once it is approved: that call starts the run and answers done with its run_id. Read the result with runs.get, with that run_id and wait_s 60. When you call again, leave input out to run the approved input. An answer of approved means it was approved automatically when asked, with nobody asked: call again with the action id at once, and never tell the person it waits for them. A step that uses a published agent (agent.published) runs that agent's published version: publish the agent first (agents.request_publish), then ask for the test.",
+      "schema_version": 3,
       "input_schema": {
         "type": "object",
         "properties": {
@@ -2421,6 +2431,9 @@
             ]
           },
           "note": {
+            "type": "string"
+          },
+          "run_id": {
             "type": "string"
           }
         },

@@ -107,7 +107,7 @@ async def test_a_wait_without_a_run_is_refused(box: Box, clock: Clock) -> None:
 
 def test_the_wait_is_described_where_the_model_reads_it() -> None:
     descriptor = next(d for d in _descriptors() if d.tool_id == "runs.get")
-    assert descriptor.schema_version == 3
+    assert descriptor.schema_version == 4
     assert descriptor.input_schema["properties"]["wait_s"] == {
         "type": "integer",
         "minimum": 1,
@@ -119,9 +119,11 @@ def test_the_wait_is_described_where_the_model_reads_it() -> None:
         ),
     }
     assert descriptor.description == (
-        "Reads one run, or lists runs of an agent or by status. With run_id and wait_s it waits "
-        "for the run to end, up to wait_s seconds, and answers ended true once it has: after "
-        "asking for a test run, call it with wait_s 60 until ended is true, and tell the person "
-        "the result in the same turn. Why a run failed, with the tool's code, is in its "
-        "run.step.failed or run.engine.failed event: read it with runs.events."
+        "Reads one run, or lists runs of an agent, a workflow or by status. With run_id and "
+        "wait_s it waits for the run to end, up to wait_s seconds, and answers ended true once it "
+        "has: after a test run request answers done, call it with that answer's run_id and wait_s "
+        "60 until ended is true, and tell the person the result in the same turn. With agent_id "
+        "or workflow_id and wait_s instead of run_id, it waits for that draft's latest test run. "
+        "Why a run failed, with the tool's code, is in its run.step.failed or run.engine.failed "
+        "event: read it with runs.events."
     )

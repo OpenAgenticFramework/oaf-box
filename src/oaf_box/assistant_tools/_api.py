@@ -16,6 +16,8 @@ call, and nothing here can call an operation outside the assistant run's ``allow
 run's own credential); a tool never sees a token.
 """
 
+import json
+import re
 import urllib.parse
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -23,6 +25,7 @@ from typing import Any
 
 __all__ = [
     "CALL_AGAIN",
+    "INPUT_NOT_APPROVED",
     "OPERATIONS",
     "LEDGER_KEYED",
     "RECORD_STEP",
@@ -33,9 +36,13 @@ __all__ = [
     "OutcomeUnknown",
     "READ_THE_TEST_FIRST",
     "Send",
+    "TEST_NOT_STARTED",
+    "approved_body",
     "approved_by",
     "as_dict",
+    "not_started",
     "pick",
+    "read_the_test",
 ]
 
 #: Each tool and tool step -> the one public operation it wraps (M15 section 3, *Tool steps*;
@@ -272,6 +279,65 @@ READ_THE_TEST_FIRST = (
     "publish, read its result with runs.get, with its run_id and wait_s. In a publish request, say "
     "only what that result showed."
 )
+#: What a test run request adds before its call is made: no run exists yet. Measured on 7 Dec
+#: 2026: answered ``approved``, the assistant looked for the run with ``runs.get`` instead of
+#: calling again, found none, and told the person the test had started.
+TEST_NOT_STARTED = (
+    "No test run exists yet: it starts only when you call this tool again with this action_id, "
+    "and that answer gives its run_id."
+)
+
+
+#: A confirming call whose test input is not the approved one.
+INPUT_NOT_APPROVED = (
+    "the test input is not the one the person approved: call again with this action_id and leave "
+    "input out to run the approved test, or ask for a new test run with the new input"
+)
+
+
+def not_started(binding: str | None) -> str:
+    """What an approved test run request (one with a ``binding``) adds: no run exists yet."""
+    return f" {TEST_NOT_STARTED}" if binding is not None else ""
+
+
+def read_the_test(run_id: Any) -> str:
+    """``READ_THE_TEST_FIRST`` naming the run to read, when the platform named one."""
+    if not isinstance(run_id, str) or not run_id:
+        return READ_THE_TEST_FIRST
+    return (
+        f"The test run {run_id} has started and has not finished. Before you say anything about it "
+        f"or ask to publish, read its result with runs.get, with run_id {run_id} and wait_s 60. In "
+        "a publish request, say only what that result showed."
+    )
+
+
+#: A test run card's input line and the digest line after it (``Input: <json>``).
+_SHOWN_BODY = re.compile(r"^Input: (\{.*\})\nRequest digest: sha256:([0-9a-f]{64})$", re.MULTILINE)
+
+
+def approved_body(
+    description: Any, fields: tuple[str, ...], digest: Callable[[dict[str, Any]], str]
+) -> dict[str, Any] | None:
+    """The test run body a card bound, read back from its ``Input:`` line: only ``fields``, and
+    only when their ``digest`` is the card's digest line. ``None`` when the line is not there,
+    was shortened for the card, or does not match.
+
+    Measured on 7 Dec 2026: after an approval the assistant called again with the action id and
+    no input, so the digest of an empty input was compared, and the approved test was refused as
+    "not the one the person approved", twice."""
+    if not isinstance(description, str):
+        return None
+    for shown, bound in _SHOWN_BODY.findall(description):
+        try:
+            body = json.loads(shown)
+        except ValueError:
+            continue
+        if not isinstance(body, dict):
+            continue
+        kept = pick(body, *fields)
+        if digest(kept) == bound:
+            return kept
+    return None
 
 
 def approved_by(action: Mapping[str, Any]) -> dict[str, str]:

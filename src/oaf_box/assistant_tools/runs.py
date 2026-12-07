@@ -42,28 +42,62 @@ async def get(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     With ``wait_s`` (OpenAgenticFramework#741), the run is read again every ``POLL_S`` seconds
     until it has ended or ``wait_s`` seconds have passed, and the answer says which with
     ``ended``. On the beta tester the assistant read a 27-second test run nine times, each
-    answered at once, and ended its turn before the run did."""
+    answered at once, and ended its turn before the run did. With ``wait_s`` and an ``agent_id``
+    or ``workflow_id`` in place of ``run_id``, it waits for that draft's latest test run, and says
+    how to start one when there is none (7 Dec 2026)."""
     if "run_id" in args:
         wait_s = args.get("wait_s")
         if wait_s is None:
             return {"run": await _read(ctx, args["run_id"])}
-        deadline = _clock() + wait_s
-        while True:
-            run = await _read(ctx, args["run_id"])
-            ended = run.get("status") in ENDED
-            left = deadline - _clock()
-            if ended or left <= 0:
-                return {"run": run, "ended": ended}
-            await _sleep(min(POLL_S, left))
+        return await _wait(ctx, args["run_id"], wait_s)
     if "wait_s" in args:
-        raise Failure("tool.input_invalid", "wait_s waits for one run: give its run_id")
+        target = _target(args)
+        if target is None:
+            raise Failure("tool.input_invalid", "wait_s waits for one run: give its run_id")
+        kind, target_id = target
+        test = await latest_test(ctx, kind, target_id)
+        if test is None:
+            raise Failure("tool.input_invalid", _NO_TEST_YET.format(kind=kind, id=target_id))
+        if test is NOT_REACHED:
+            raise Failure("tool.input_invalid", _TEST_NOT_REACHED.format(kind=kind))
+        return {**await _wait(ctx, test["run_id"], args["wait_s"]), "run_id": test["run_id"]}
     answer = await ctx.call(
         "runs.get.list",
-        query=pick(args, "agent_id", "status", "parent_run_id", "limit", "cursor"),
+        query=pick(args, "agent_id", "workflow_id", "status", "parent_run_id", "limit", "cursor"),
     )
     if not isinstance(answer.body, dict):
         raise Failure("tool.output_invalid", "the API answered no object")
     return answer.body
+
+
+async def _wait(ctx: Ctx, run_id: str, wait_s: int) -> dict[str, Any]:
+    deadline = _clock() + wait_s
+    while True:
+        run = await _read(ctx, run_id)
+        ended = run.get("status") in ENDED
+        left = deadline - _clock()
+        if ended or left <= 0:
+            return {"run": run, "ended": ended}
+        await _sleep(min(POLL_S, left))
+
+
+def _target(args: dict[str, Any]) -> tuple[str, str] | None:
+    """The one agent or workflow a wait without ``run_id`` names, or ``None``."""
+    named = [(kind, args[f"{kind}_id"]) for kind in ("agent", "workflow") if f"{kind}_id" in args]
+    return named[0] if len(named) == 1 else None
+
+
+#: A wait for an agent's or workflow's test that has none (7 Dec 2026: the assistant believed a
+#: test had started that it had never called for, and asked the person for a run id).
+_NO_TEST_YET = (
+    "{kind} {id} has no test run yet. A test run starts only when you call "
+    "{kind}s.request_test_run again with its action_id once it is approved; that answer gives "
+    "the run_id to read"
+)
+_TEST_NOT_REACHED = (
+    "the latest test run of this {kind} is not among its newest runs: read it with the run_id "
+    "that {kind}s.request_test_run answered"
+)
 
 
 async def _read(ctx: Ctx, run_id: str) -> dict[str, Any]:

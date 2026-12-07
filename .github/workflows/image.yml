@@ -120,12 +120,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # oaf-kernel is private; a read-only deploy key on it is stored here as a secret. The build
-      # reads it through BuildKit's SSH mount (`--ssh default`), never as a file or a build arg.
-      - uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
-        with:
-          ssh-private-key: ${{ secrets.OAF_KERNEL_DEPLOY_KEY }}
-
       # On every run, not only when pushing: the Dockerfile pulls ghcr.io/astral-sh/uv, and on a
       # self-hosted runner a job that does not log in sends whatever credential the last job left
       # in the Docker config, which may be a dead token (oaf-runner's image workflow, PR #30).
@@ -138,7 +132,7 @@ jobs:
       - name: build
         run: |
           set -euo pipefail
-          DOCKER_BUILDKIT=1 docker build --ssh default \
+          DOCKER_BUILDKIT=1 docker build \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.version=$GITHUB_REF_NAME" \
@@ -149,8 +143,6 @@ jobs:
           # label and refuses an image without it (OpenAgenticFramework#830).
           rev=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:${GITHUB_SHA}")
           test "$rev" = "$GITHUB_SHA" || { echo "revision label is '$rev', not $GITHUB_SHA"; exit 1; }
-          # The key leaves the agent as soon as the build has used it.
-          ssh-add -D
 
       # Asked of the image before it is pushed: a box image that cannot check itself is not a
       # release, and finding that out after the push means a digest nobody should use.
@@ -242,10 +234,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
-        with:
-          ssh-private-key: ${{ secrets.OAF_KERNEL_DEPLOY_KEY }}
-      - uses: ./.github/actions/github-host-keys
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv python install 3.12
       # With the dev group: the workflow image's tests (tests/image) run from this checkout.
@@ -309,14 +297,14 @@ jobs:
           ROOT_FINGERPRINT: ${{ steps.sign.outputs.fingerprint }}
         run: |
           set -euo pipefail
-          build() { DOCKER_BUILDKIT=1 docker build --ssh default -f images/box/Dockerfile \
+          build() { DOCKER_BUILDKIT=1 docker build -f images/box/Dockerfile \
             --build-arg BUILTIN_DIR="$DIST" "$@" .; }
           build --build-arg PLATFORM_ROOT_FINGERPRINT="$ROOT_FINGERPRINT" -t "$IMAGE:$TAG"
           # The workflow image (P4-4c) from the same signed package, before any plant changes it.
           # Labelled with the commit it was built from: oaf-runner's workflow-box-tests job reads
           # org.opencontainers.image.revision to check its pinned digest is the oaf-box commit its
           # pin file names, so an image without it can never be pinned.
-          DOCKER_BUILDKIT=1 docker build --ssh default -f images/workflow/Dockerfile \
+          DOCKER_BUILDKIT=1 docker build -f images/workflow/Dockerfile \
             --build-arg BUILTIN_DIR="$DIST" \
             --build-arg PLATFORM_ROOT_FINGERPRINT="$ROOT_FINGERPRINT" \
             --label org.opencontainers.image.revision="$GITHUB_SHA" \
@@ -352,7 +340,6 @@ jobs:
           ' "$DIST"
           refused "package changed after signing" package.digest_mismatch \
             --build-arg PLATFORM_ROOT_FINGERPRINT="$ROOT_FINGERPRINT"
-          ssh-add -D
 
       # The release workflow's smoke test, asked of this image.
       - name: the agent starts after verification, and refuses on another root

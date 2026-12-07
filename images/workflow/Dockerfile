@@ -16,7 +16,7 @@
 # the two entry points, so the built-ins are verified the same way: at build against
 # PLATFORM_ROOT_FINGERPRINT, and again at every start by oaf-box-entry.
 #
-#   docker build --ssh default -f images/workflow/Dockerfile \
+#   docker build -f images/workflow/Dockerfile \
 #     --build-arg PLATFORM_ROOT_FINGERPRINT=sha256:<64 hex> [--build-arg BUILTIN_DIR=<dir>] .
 
 FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS build
@@ -32,18 +32,14 @@ ENV UV_COMPILE_BYTECODE=0 \
 WORKDIR /src
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git openssh-client \
+ && apt-get install -y --no-install-recommends git \
  && rm -rf /var/lib/apt/lists/*
 
-# github.com's pinned host keys (OpenAgenticFramework#712), never a key learnt from the network.
-COPY .github/github_known_hosts /root/.ssh/known_hosts
-RUN chmod 0700 /root/.ssh && printf 'Host github.com\n  StrictHostKeyChecking yes\n' >> /root/.ssh/config
-
 COPY pyproject.toml uv.lock ./
-RUN --mount=type=ssh uv sync --frozen --no-dev --no-install-project --no-editable
+RUN uv sync --frozen --no-dev --no-install-project --no-editable
 
 COPY src ./src
-RUN --mount=type=ssh uv sync --frozen --no-dev --no-editable
+RUN uv sync --frozen --no-dev --no-editable
 
 # The code node's curated packages (P4S-20), by hash, without resolving anything: the list pins
 # every dependency, and pydantic and its own are the versions uv.lock already installed.

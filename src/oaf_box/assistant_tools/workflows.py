@@ -65,14 +65,18 @@ from typing import Any
 
 from ._api import (
     CALL_AGAIN,
-    READ_THE_TEST_FIRST,
+    INPUT_NOT_APPROVED,
+    TEST_NOT_STARTED,
     Answer,
     Ctx,
     Failure,
     OutcomeUnknown,
+    approved_body,
     approved_by,
     as_dict,
+    not_started,
     pick,
+    read_the_test,
 )
 from .record import record_change
 from .runs import NOT_REACHED, card_line, latest_test, test_refusal
@@ -1268,15 +1272,18 @@ async def _request(
                 "action_id": _id(created),
                 "revision": revision,
                 "approved_by": who["approved_by"],
-                "note": f"{who['note']} {CALL_AGAIN}",
+                "note": f"{who['note']} {CALL_AGAIN}{not_started(binding)}",
                 **_test_run(test),
             }
-        return {
+        waiting = {
             "status": "waiting_for_approval",
             "action_id": _id(created),
             "revision": revision,
             **_test_run(test),
         }
+        if binding is not None:
+            waiting["note"] = TEST_NOT_STARTED
+        return waiting
 
     action = _object(await ctx.call(f"{tool}.status", path={"action_id": action_id}))
     confirms = as_dict(action.get("confirms"))
@@ -1314,8 +1321,13 @@ async def _request(
     if binding is not None:
         text = action.get("description")
         bound = _BINDING.findall(text) if isinstance(text, str) else []
+        if "input" not in args:
+            # Called again with the action id alone: the test the person approved is run.
+            approved = approved_body(text, ("input",), request_digest)
+            if approved is not None:
+                confirmed_body, binding = approved, request_digest(approved)
         if bound != [binding]:
-            raise Failure("tool.input_invalid", "the test input is not the one the person approved")
+            raise Failure("tool.input_invalid", INPUT_NOT_APPROVED)
     try:
         answer = await ctx.call(
             f"{tool}.confirmed",
@@ -1339,10 +1351,14 @@ async def _request(
             listed = describe_problems(failure.details["problems"])
             raise Failure(failure.code, _TEST_NOT_STARTED.format(problems=listed)) from failure
         raise
-    done = {"status": "done", "action_id": action_id, "result": _object(answer)}
+    result = _object(answer)
+    done: dict[str, Any] = {"status": "done", "action_id": action_id, "result": result}
     who = approved_by(action)
     if operation == "startWorkflowTestRun":
-        who["note"] = f"{who['note']} {READ_THE_TEST_FIRST}"
+        run_id = result.get("run_id")
+        if isinstance(run_id, str) and run_id:
+            done["run_id"] = run_id
+        who["note"] = f"{who['note']} {read_the_test(run_id)}"
     return {**done, **who}
 
 

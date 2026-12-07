@@ -18,11 +18,12 @@ import pytest
 from tests.assistant_tools.test_approved_at_creation import _args, _target
 from tests.assistant_tools.test_tools import Box
 
-#: Written out, not imported: the words the model reads are the expectation.
+#: Written out, not imported: the words the model reads are the expectation. Since 7 Dec 2026 it
+#: names the run, which the answer also carries as ``run_id``.
 READ_IT_FIRST = (
-    "The test run has started and has not finished. Before you say anything about it or ask to "
-    "publish, read its result with runs.get, with its run_id and wait_s. In a publish request, say "
-    "only what that result showed."
+    "The test run {run_id} has started and has not finished. Before you say anything about it or "
+    "ask to publish, read its result with runs.get, with run_id {run_id} and wait_s 60. In a "
+    "publish request, say only what that result showed."
 )
 
 
@@ -46,7 +47,7 @@ async def test_a_started_test_run_says_to_read_it_before_asking_to_publish(
     tool: str, automatically: bool
 ) -> None:
     out = await _done(tool, automatically=automatically)
-    assert out["note"].endswith(" " + READ_IT_FIRST), out["note"]
+    assert out["note"].endswith(" " + READ_IT_FIRST.format(run_id=out["run_id"])), out["note"]
     # Who approved it is still said first, unchanged.
     first = "Approved automatically" if automatically else "A person approved it."
     assert out["note"].startswith(first)

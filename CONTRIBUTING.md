@@ -111,14 +111,14 @@ through `git http-backend`).
 
 | What | Command |
 |---|---|
-| Setup | `uv sync` (needs SSH access to `oaf-kernel`; see Dependencies) |
+| Setup | `uv sync` (fetches `oaf-kernel` over https; no key needed) |
 | Lint | `uv run ruff check .` and `uv run ruff format --check .` |
 | Typecheck | `uv run mypy src` |
 | Unit and contract tests | `uv run pytest -q` (the kernel's `ToolRunnerSuite` against `BoxToolRunner` is `tests/contract/test_m05_toolrunner.py`; the library is `tests/library/`; the tools are `tests/tools/`; the box agent and diagnostic runner are `tests/test_agent.py` and `tests/test_diagnostic_script.py`, against `tests/fake_api.py`) |
 | Licence check (runtime set) | `uv sync --frozen --no-dev && uv run --no-sync python scripts/check_licences.py` |
 | One area | `uv run pytest tests/library -v`, `tests/builtin`, `tests/ingestion`, `tests/executor`, `tests/coderunner` |
 | Image tests (Docker; a machine with enough memory) | `OAF_WORKFLOW_IMAGE=<built images/workflow> uv run pytest -m image tests/image` (deselected by default, run by image.yml's box job) |
-| Build the diagnostic image | `docker build --ssh default -f images/diagnostic/Dockerfile .` (CI builds and pushes it by digest) |
+| Build the diagnostic image | `docker build -f images/diagnostic/Dockerfile .` (CI builds and pushes it by digest) |
 | Image self-test | `docker run --rm --read-only <image> --self-test` prints `ok` |
 | Extension CLI | `uv run oaf-ext pack <dir>`, `uv run oaf-ext sign --key <file> --cert <file> <archive>`, `uv run oaf-ext root-init` |
 

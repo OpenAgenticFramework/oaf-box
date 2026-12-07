@@ -54,7 +54,6 @@ jobs:
     # script's bounded fetch-and-retry covers anything else pushing to the signatures branch.
     concurrency:
       group: cla-auto-sign
-      queue: max
       cancel-in-progress: false
 
     steps:

@@ -61,7 +61,7 @@ oaf-ext = "oaf_box.ext_cli:main"
 # ledger rows its write markers do not name, oaf-engines#42); bc8b8d7 (oaf-kernel#248, M05's
 # ``RouteSpec.auth`` and M10's ``BrokerRoute.auth``, required on a connection route, oaf-runner#5);
 # ce1135b (oaf-kernel#234, M15's phase 4 workflow tools); and M09 step work (oaf-kernel#190).
-oaf-kernel = { git = "ssh://git@github.com/OpenAgenticFramework/oaf-kernel.git", rev = "443947b0a5b45bcf7f276e1d4842c8cd3ebd93ef" }
+oaf-kernel = { git = "ssh://git@github.com/OpenAgenticFramework/oaf-kernel.git", rev = "d5ae7535cd2aca3a85b71d1d4375c321a78149df" }
 
 [dependency-groups]
 dev = [

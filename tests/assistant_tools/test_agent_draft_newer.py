@@ -164,3 +164,25 @@ async def test_a_request_with_the_agent_published_as_it_is_has_no_warning(
     assert out.error is None, out.error
     assert "Warning:" not in out.output.get("note", "")
     assert "Warning:" not in _card(box, out.output["action_id"])
+
+
+async def test_the_publish_id_given_back_to_the_test_tool_says_what_it_is() -> None:
+    """Seen on a build: the assistant passed the agent-publish id to the test tool, read "does not
+    confirm this request" as a stuck approval and asked the person to clear it."""
+    box = Box()
+    agent = _agent(box, changed=True)
+    wf = _workflow(box, agent)
+    out = await box.run("workflows.request_test_run", workflow_id=wf, input={"title": "x"})
+    action = out.output["action_id"]
+    waiting = await box.run("workflows.request_test_run", workflow_id=wf, action_id=action)
+    assert waiting.error is None, waiting.error
+    assert waiting.output["status"] == "waiting_for_approval"
+    box.api.answer(action, "approve")
+    await box.run("agents.request_publish", agent_id=agent, action_id=action)
+    done = await box.run("workflows.request_test_run", workflow_id=wf, action_id=action)
+    assert done.error is None, done.error
+    assert done.output["status"] == "already_used"
+    assert done.output["note"] == (
+        f"action_id {action} was the agent's publish, and it is done. Ask for the test now with "
+        "workflows.request_test_run without action_id."
+    )

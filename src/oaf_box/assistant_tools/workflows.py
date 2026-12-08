@@ -1325,6 +1325,39 @@ _PUBLISH_APPROVED = (
 )
 
 
+#: The test request given back the agent-publish action it asked for (a build on 8 Dec 2026: the
+#: assistant passed that id to workflows.request_test_run, read "does not confirm this request" as
+#: a stuck approval, and asked the person to clear it).
+_AGENT_PUBLISH_STATE = {
+    "done": (
+        "action_id {action} was the agent's publish, and it is done. Ask for the test now with "
+        "workflows.request_test_run without action_id."
+    ),
+    "open": "action_id {action} is the agent's publish, and it still waits for approval.",
+    "approved": (
+        "action_id {action} is the agent's publish, approved and not used yet: call "
+        "agents.request_publish with agent_id {agent} and this action_id, then ask for the test."
+    ),
+}
+
+
+def _agent_publish_state(action: dict[str, Any], action_id: str, agent: Any) -> dict[str, Any]:
+    status = action.get("status")
+    if status == "approved" and action.get("used_at") is not None:
+        state, answer = "done", "already_used"
+    elif status == "approved":
+        state, answer = "approved", "approved"
+    elif status == "open":
+        state, answer = "open", "waiting_for_approval"
+    else:
+        return {"status": status if isinstance(status, str) else "rejected"}
+    note = _AGENT_PUBLISH_STATE[state].format(action=action_id, agent=agent)
+    out: dict[str, Any] = {"status": answer, "action_id": action_id, "note": note}
+    if isinstance(agent, str):
+        out["publishes_agent"] = agent
+    return out
+
+
 async def _ask_agent_publish(ctx: Ctx, tool: str, needed: _AgentNotLive) -> dict[str, Any]:
     """The publish card for the agent a test needs, as ``agents.request_publish`` creates it, and
     an answer naming that card so nothing is said to wait that does not exist."""
@@ -1671,6 +1704,12 @@ async def _request(
         and isinstance(confirms.get("revision"), int)
     )
     if not ours:
+        if (
+            operation == "startWorkflowTestRun"
+            and confirms.get("operation_id") == "publishAgent"
+            and action.get("created_by_run") == ctx.run_id
+        ):
+            return _agent_publish_state(action, action_id, confirms.get("target_id"))
         raise Failure("tool.input_invalid", "that pending action does not confirm this request")
     status = action.get("status")
     if status == "open":

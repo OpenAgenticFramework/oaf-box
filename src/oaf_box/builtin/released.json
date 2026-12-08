@@ -51,7 +51,8 @@
       "0.16.0": "sha256:f46199a11b26ca390fe12b05a76bef3b8e7085f9761222ec62f1e5b28f6d3790",
       "0.17.0": "sha256:404d449a7ab508f584e1a64450959c7a3d0011ad3f6b53221efe82ed90861e34",
       "0.18.0": "sha256:4e04a8e98a768e75319d8de2cbe3f8231f6ba61da6b483e2912d0a86f5fa6012",
-      "0.19.0": "sha256:2daf017ccf3bd4d07436e8109e3418b641de191c4f31fc15e1b262dfde563328"
+      "0.19.0": "sha256:2daf017ccf3bd4d07436e8109e3418b641de191c4f31fc15e1b262dfde563328",
+      "0.20.0": "sha256:1c921cb8cffaf6187a3230572608937366e1d66cd699be925751c960d35c6908"
     },
     "tools": {
       "agents.add_tool@1": "sha256:c266fe77fb185c0e895a00d03b1294401482ec283ce0f0762bebb0269d0a63de",
@@ -89,6 +90,7 @@
       "tools.find@2": "sha256:b96bf911ae3a2c67bb3ea205eee32289b283b329a638dfade29eccee9db37cba",
       "workflows.add_node@1": "sha256:3577bf2f4a5676872fbb4e59ba3ab6f252f6ced5721c62488002ab48360088ff",
       "workflows.add_node@2": "sha256:1d78e8d961d89248ebe0c5e2f7aab155800452f073fb2daba7bd9ddd351ba844",
+      "workflows.add_node@3": "sha256:336ac903a9a961a1da7eaec590b3ded2873b7d9c90d45368cbc731f3e7cd2174",
       "workflows.check_expression@1": "sha256:3f86f83f06182c79297a34d92b53dc4ec6fb110ff88a66b253ba4bb69f7f7f70",
       "workflows.check_expression@2": "sha256:56d5857c809aee44bc4d3753e367235e62c5d52cffcdf88afd6a959eeb6732ce",
       "workflows.check_expression@3": "sha256:e7c711794cf36f457c07b34350230a570b0ca194c1d4f409c52756055363e49a",

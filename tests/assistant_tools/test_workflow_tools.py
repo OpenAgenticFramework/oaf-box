@@ -101,6 +101,15 @@ def test_workflow_tools_are_the_kernels_workflow_tool_map() -> None:
     assert "workflows" in build.ASSISTANT.modules
 
 
+def test_add_node_says_how_a_code_step_reads_an_agent_step() -> None:
+    """Seen on a fresh install: a join ran json.loads on an agent step's data, which is already an
+    object, and a bare except dropped every item."""
+    manifest = json.loads((SOURCE / "oaf-extension.json").read_text())
+    (tool,) = [t for t in manifest["tools"] if t["name"] == "workflows.add_node"]
+    assert 'read item["data"], do not json.loads it' in tool["description"]
+    assert "let an unexpected item fail the step" in tool["description"]
+
+
 def test_the_signed_wheel_carries_the_workflow_tools(tmp_path: Path) -> None:
     """The workflow module is inside the signed wheel: an installed copy that differs from it, or
     is missing, stops the box like any other tool module."""

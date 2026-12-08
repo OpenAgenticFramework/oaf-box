@@ -1,6 +1,6 @@
 {
   "name": "oaf/builtin",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "manifest_schema_version": 1,
   "min_platform_version": "0.1.0",
   "runtime": "python",

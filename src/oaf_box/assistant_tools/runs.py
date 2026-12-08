@@ -10,6 +10,7 @@ tools' results are marked untrusted by the executor.
 """
 
 import asyncio
+import json
 import re
 import time
 from typing import Any
@@ -162,24 +163,42 @@ async def _failed_calls(ctx: Ctx, run_id: str, run: dict[str, Any]) -> dict[str,
 
 #: Said with ``empty_output``: a run that produced nothing still ends ``succeeded``.
 EMPTY_OUTPUT = (
-    "This run succeeded but its output is empty (empty_output): no items, no data and no answer. "
+    "This run succeeded but its output is empty (empty_output): no items, no data and no answer, "
+    "or only an empty list or file. "
     "Tell the person the run produced nothing before saying anything else about the result."
 )
 
 
 def is_empty(value: Any) -> bool:
-    """Whether a run's output holds nothing: ``None``, a blank string, an empty list, or an object
-    whose every field is empty (``{}``, ``{"items": []}``, ``{"data": None, "file_ids": []}``).
-    A number or a boolean is a value, and a list with any item is not empty."""
+    """Whether a run's output holds nothing: ``None``, a blank string, a string that is JSON for
+    nothing (``"[]"``, ``"{}"``, ``"null"``), a file of at most 2 bytes (``{"$file", "size": 2}``,
+    what saving ``[]`` makes), a list whose every item is empty, or an object whose every field is
+    empty (``{}``, ``{"items": []}``, ``{"data": None, "file_ids": []}``). A number or a boolean
+    is a value, and so is any other string or a larger file."""
     if value is None:
         return True
     if isinstance(value, str):
-        return value.strip() == ""
+        return value.strip() == "" or _json_for_nothing(value)
     if isinstance(value, list):
-        return not value
+        return all(is_empty(item) for item in value)
     if isinstance(value, dict):
+        size = value.get("size")
+        if "$file" in value and isinstance(size, int) and not isinstance(size, bool):
+            return size <= EMPTY_FILE_BYTES
         return all(is_empty(field) for field in value.values())
     return False
+
+
+#: The largest file read as empty: ``[]`` and ``{}`` are 2 bytes.
+EMPTY_FILE_BYTES = 2
+
+
+def _json_for_nothing(text: str) -> bool:
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return False
+    return parsed is None or (isinstance(parsed, (list, dict)) and is_empty(parsed))
 
 
 def _empty_output(run: dict[str, Any]) -> bool:

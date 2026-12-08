@@ -1,6 +1,6 @@
 {
   "name": "oaf/assistant",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "manifest_schema_version": 1,
   "min_platform_version": "0.1.0",
   "runtime": "python",
@@ -1577,8 +1577,8 @@
     },
     {
       "name": "workflows.add_node",
-      "description": "Adds one node to the draft graph. The kind and its default mode come from node_kinds.list; settings follow the kind's settings schema. A tool.call step reaches a site only through the connection_id in its settings; do not add one with rss.read, web.fetch or a url. Use trigger.watcher (source rss) or an agent step for those.",
-      "schema_version": 2,
+      "description": "Adds one node to the draft graph. The kind and its default mode come from node_kinds.list; settings follow the kind's settings schema. A tool.call step reaches a site only through the connection_id in its settings; do not add one with rss.read, web.fetch or a url. Use trigger.watcher (source rss) or an agent step for those. In a data.code step, an agent step's item already carries its answer in data as an object: read item[\"data\"], do not json.loads it. Do not wrap the code in a bare except that skips items; let an unexpected item fail the step.",
+      "schema_version": 3,
       "input_schema": {
         "type": "object",
         "properties": {

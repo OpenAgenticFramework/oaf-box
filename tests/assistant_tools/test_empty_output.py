@@ -15,7 +15,23 @@ from oaf_box.assistant_tools import runs
 from tests.assistant_tools.test_tools import Box
 
 RUN = "run_01a25405c5b371ed97b696a4fd09a68b"
-EMPTY = [None, "", "  ", [], {}, {"items": []}, {"data": None, "file_ids": [], "answer": None}]
+FILE = {"name": "out.json", "$file": "fil_1", "content_type": "application/json"}
+EMPTY = [
+    None,
+    "",
+    "  ",
+    [],
+    {},
+    {"items": []},
+    {"data": None, "file_ids": [], "answer": None},
+    {"json": "[]"},
+    {"json": " {} "},
+    {"json": "null"},
+    {"file": {**FILE, "size": 2}},
+    {"file": {**FILE, "size": 0}},
+    # Seen on a fresh install: a join dropped every item and saved "[]".
+    {"items": [{"file": {**FILE, "size": 2}, "json": "[]"}]},
+]
 NOT_EMPTY = [
     {"items": [{"title": "x"}]},
     {"data": {"category": "politics"}, "file_ids": []},
@@ -23,6 +39,11 @@ NOT_EMPTY = [
     {"file_ids": ["fil_1"]},
     {"count": 0},
     {"ok": False},
+    {"json": '[{"a":1}]'},
+    {"json": "0"},
+    {"json": "not json"},
+    {"file": {**FILE, "size": 3}},
+    {"items": [{"file": {**FILE, "size": 3}, "json": "[]"}]},
 ]
 
 
@@ -93,3 +114,11 @@ async def test_both_notes_are_kept(box: Box) -> None:
     answer = await box.run("runs.get", run_id=RUN)
     assert answer.output["empty_output"] is True
     assert answer.output["note"] == f"{runs.FAILED_CALLS.format(count=1)} {runs.EMPTY_OUTPUT}"
+
+
+async def test_a_saved_empty_list_says_so(box: Box) -> None:
+    box.api.run_statuses[RUN] = ["succeeded"]
+    output = {"items": [{"file": {**FILE, "size": 2}, "json": "[]"}]}
+    box.api.run_fields[RUN] = {"output": output, "data_kept": True}
+    answer = await box.run("runs.get", run_id=RUN)
+    assert answer.output["empty_output"] is True

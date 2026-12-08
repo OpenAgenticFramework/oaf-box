@@ -1,6 +1,6 @@
 {
   "name": "oaf/assistant",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "manifest_schema_version": 1,
   "min_platform_version": "0.1.0",
   "runtime": "python",
@@ -1540,8 +1540,8 @@
     },
     {
       "name": "workflows.get",
-      "description": "Reads a workflow's draft as it is now: its nodes, edges, settings, revision and graph problems. Start every turn with it.",
-      "schema_version": 1,
+      "description": "Reads a workflow's draft as it is now: its nodes, edges, settings, revision and graph problems. Start every turn with it. A note names each agent step whose agent has unpublished changes: the workflow runs the agent's published version, so publish the agent (agents.request_publish) before testing again.",
+      "schema_version": 2,
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1563,6 +1563,9 @@
         "properties": {
           "workflow": {
             "type": "object"
+          },
+          "note": {
+            "type": "string"
           }
         },
         "required": [

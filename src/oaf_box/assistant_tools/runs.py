@@ -17,12 +17,14 @@ from typing import Any
 from ._api import Ctx, Failure, pick
 
 __all__ = [
+    "EMPTY_OUTPUT",
     "ENDED",
     "FAILED_CALLS",
     "NOT_REACHED",
     "POLL_S",
     "card_line",
     "events",
+    "is_empty",
     "get",
     "latest_test",
     "test_refusal",
@@ -50,7 +52,7 @@ async def get(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         wait_s = args.get("wait_s")
         if wait_s is None:
             run = await _read(ctx, args["run_id"])
-            return {"run": run, **await _failed_calls(ctx, args["run_id"], run)}
+            return {"run": run, **await _notes(ctx, args["run_id"], run)}
         return await _wait(ctx, args["run_id"], wait_s)
     if "wait_s" in args:
         target = _target(args)
@@ -79,7 +81,7 @@ async def _wait(ctx: Ctx, run_id: str, wait_s: int) -> dict[str, Any]:
         ended = run.get("status") in ENDED
         left = deadline - _clock()
         if ended or left <= 0:
-            return {"run": run, "ended": ended, **await _failed_calls(ctx, run_id, run)}
+            return {"run": run, "ended": ended, **await _notes(ctx, run_id, run)}
         await _sleep(min(POLL_S, left))
 
 
@@ -155,6 +157,48 @@ async def _failed_calls(ctx: Ctx, run_id: str, run: dict[str, Any]) -> dict[str,
         found["events_not_all_read"] = True
     if failed:
         found.update(failed_tool_calls=failed, note=FAILED_CALLS.format(count=len(failed)))
+    return found
+
+
+#: Said with ``empty_output``: a run that produced nothing still ends ``succeeded``.
+EMPTY_OUTPUT = (
+    "This run succeeded but its output is empty (empty_output): no items, no data and no answer. "
+    "Tell the person the run produced nothing before saying anything else about the result."
+)
+
+
+def is_empty(value: Any) -> bool:
+    """Whether a run's output holds nothing: ``None``, a blank string, an empty list, or an object
+    whose every field is empty (``{}``, ``{"items": []}``, ``{"data": None, "file_ids": []}``).
+    A number or a boolean is a value, and a list with any item is not empty."""
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value.strip() == ""
+    if isinstance(value, list):
+        return not value
+    if isinstance(value, dict):
+        return all(is_empty(field) for field in value.values())
+    return False
+
+
+def _empty_output(run: dict[str, Any]) -> bool:
+    """A succeeded run whose output was kept and is empty. A run that kept no data
+    (``summary_only``, or ``data_kept`` false) or answered no ``output`` field is not judged."""
+    if run.get("status") != "succeeded" or "output" not in run:
+        return False
+    if run.get("summary_only") is True or run.get("data_kept") is False:
+        return False
+    return is_empty(run["output"])
+
+
+async def _notes(ctx: Ctx, run_id: str, run: dict[str, Any]) -> dict[str, Any]:
+    """What an ended run's answer adds: its failed tool calls, and ``empty_output`` with a note
+    when it succeeded with nothing. Both notes are kept when both apply."""
+    found = await _failed_calls(ctx, run_id, run)
+    if _empty_output(run):
+        notes = [found["note"]] if "note" in found else []
+        found.update(empty_output=True, note=" ".join([*notes, EMPTY_OUTPUT]))
     return found
 
 

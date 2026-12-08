@@ -68,3 +68,16 @@ async def test_a_used_publish_approval_given_again_after_a_change_says_none_is_p
     assert again.output["status"] == "already_used"
     assert again.output["note"].startswith("That approval was already used to publish version")
     assert "call agents.request_publish without action_id" in again.output["note"]
+
+
+async def test_a_publish_refused_for_a_changed_draft_says_nothing_was_published() -> None:
+    box = Box()
+    agent = box.api.add_agent("Feed reader", state="published", current_version=1)
+    asked = await box.run("agents.request_publish", agent_id=agent)
+    action = asked.output["action_id"]
+    box.api.answer(action, "approve")
+    box.api.fail_next("publishAgent", "agent.stale_draft")
+    out = await box.run("agents.request_publish", agent_id=agent, action_id=action)
+    assert out.error is not None
+    assert out.error.code == "agent.stale_draft"
+    assert out.error.message.startswith("Nothing was published: the draft changed")

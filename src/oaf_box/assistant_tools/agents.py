@@ -403,6 +403,15 @@ USED_BEFORE_CHANGES = (
 )
 
 
+#: A confirmed publish refused because the draft changed after the approval (a build on 8 Dec 2026:
+#: the assistant edited the agent while its publish waited, then read the refusal as published).
+STALE_PUBLISH = (
+    "Nothing was published: the draft changed after this approval, and a publish only publishes "
+    "what was approved. Make no more changes, then call agents.request_publish without action_id "
+    "to ask again."
+)
+
+
 #: The line of a test run's pending action that binds its input and thread key.
 BINDING_PREFIX = "Request digest: sha256:"
 _BINDING = re.compile(r"^Request digest: sha256:([0-9a-f]{64})$", re.MULTILINE)
@@ -594,6 +603,8 @@ async def _request(
         if failure.code == "agent.locked":
             # The approval is not used up by a refused call: the same one works after Done.
             raise Failure("agent.locked", LOCKED) from failure
+        if failure.code == "agent.stale_draft" and operation == "publishAgent":
+            raise Failure("agent.stale_draft", STALE_PUBLISH) from failure
         raise
     result = _object(answer)
     done: dict[str, Any] = {"status": "done", "action_id": action_id, "result": result}

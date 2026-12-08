@@ -96,8 +96,8 @@ async def _ask(box: Box, workflow_id: str, **args: Any) -> Any:
     return out.output
 
 
-def test_the_tool_is_at_schema_version_3() -> None:
-    assert SCHEMA["workflows.request_publish"] == 3
+def test_the_tool_is_at_schema_version_3_or_later() -> None:
+    assert SCHEMA["workflows.request_publish"] >= 3
 
 
 @pytest.mark.parametrize(

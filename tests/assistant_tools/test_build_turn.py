@@ -121,20 +121,19 @@ def _calls_agent(box: Box, agent_id: str) -> str:
     )
 
 
-async def test_a_test_of_a_workflow_whose_agent_is_not_published_is_refused_up_front(
+async def test_a_test_of_a_workflow_whose_agent_is_not_published_asks_for_its_publish(
     box: Box,
 ) -> None:
     agent = box.api.add_agent("News topic classifier", current_version=None)
     wf = _calls_agent(box, agent)
-    refused = await box.run("workflows.request_test_run", workflow_id=wf)
-    assert refused.error is not None
-    assert refused.error.code == "workflow.reference_not_published"
-    assert refused.error.message == (
-        f'step classify uses the agent "News topic classifier" ({agent}), which has no published '
-        "version yet, so a test run would fail with agent_not_pinned. Ask to publish it first "
-        "(agents.request_publish), and ask for this test once it is published."
-    )
-    assert "createPendingAction" not in box.api.operations()
+    asked = await box.run("workflows.request_test_run", workflow_id=wf)
+    assert asked.error is None, asked.error
+    assert asked.output["status"] == "waiting_for_approval"
+    assert asked.output["publishes_agent"] == agent
+    card = box.api.actions[asked.output["action_id"]]
+    assert card["confirms"]["operation_id"] == "publishAgent"
+    assert card["confirms"]["target_id"] == agent
+    assert "startWorkflowTestRun" not in str(box.api.actions)
 
 
 async def test_a_test_of_a_workflow_whose_agent_is_published_is_asked_for(box: Box) -> None:
@@ -146,9 +145,10 @@ async def test_a_test_of_a_workflow_whose_agent_is_published_is_asked_for(box: B
     assert box.api.operations() == ["getWorkflow", "getAgent", "createPendingAction"]
 
 
-def test_the_test_run_tool_says_to_publish_the_agent_first() -> None:
+def test_the_test_run_tool_says_it_asks_for_the_agent_publish() -> None:
     description = _descriptor("workflows.request_test_run").description
     assert (
         "A step that uses a published agent (agent.published) runs that agent's published "
-        "version: publish the agent first (agents.request_publish), then ask for the test."
+        "version: when that agent is not published as it is, no test starts and this asks for the "
+        "agent's publish instead (publishes_agent names it)."
     ) in description

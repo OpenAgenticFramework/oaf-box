@@ -57,6 +57,7 @@ says it too. A card alone is not enough: the build's own rule approves it at cre
 OpenAgenticFramework#657) is the same two calls, its card bound to the published version.
 """
 
+import ast
 import hashlib
 import json
 import re
@@ -79,7 +80,7 @@ from ._api import (
     read_the_test,
 )
 from .record import record_change
-from .runs import NOT_REACHED, card_line, latest_test, test_refusal
+from .runs import NOT_REACHED, card_line, empty_output, latest_test, test_refusal
 
 __all__ = [
     "BINDING_PREFIX",
@@ -431,6 +432,7 @@ async def connect_nodes(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     if "mapping" in args:
         _no_assignment(args["mapping"])
         edge["mapping"] = {"fields": args["mapping"]}
+        await _check_input_field(ctx, args["workflow_id"], edge["to_node"], args["mapping"])
 
     def graph(current: dict[str, Any]) -> dict[str, Any] | None:
         nodes, edges = _nodes(current), _edges(current)
@@ -438,7 +440,7 @@ async def connect_nodes(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         if edge["from_node"] not in ids or edge["to_node"] not in ids:
             raise Failure("tool.input_invalid", "both nodes must be in the workflow")
         if "mapping" in args:
-            _agent_fields(nodes, edge["to_node"], args["mapping"])
+            _agent_fields(nodes, edge["to_node"], args["mapping"], edge["from_node"])
         if any(_key(e) == _key(edge) for e in edges):
             return None  # already connected: set_mapping changes a mapping
         return {"nodes": nodes, "edges": [*edges, edge]}
@@ -509,9 +511,47 @@ _AGENT_MESSAGE = {
 _QUICK_MESSAGE_SHAPE = 'Into an agent step, map its message into task, e.g. {"task": "item.title"}.'
 
 
-def _agent_fields(nodes: list[dict[str, Any]], to_node: Any, fields: dict[str, Any]) -> None:
+#: A mapping that reads a field the step before never outputs (an RSS workflow build, 8 Dec 2026:
+#: the sources step returned only ``url`` and the agent step was given ``item.title``, as if the
+#: address were the feed; three tests failed the same way).
+_FIELD_NOT_OUTPUT = (
+    "step {source} outputs items with only {has}, so item.{field} does not exist there. A web "
+    'address is not its content: map {{"task": "item.url"}} and let the agent read it with '
+    "rss.read or web.fetch"
+)
+_ITEM_FIELD = re.compile(r"\bitem\.([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _literal_fields(node: dict[str, Any] | None) -> set[str] | None:
+    """The keys of the items a ``data.code`` step returns when its ``run`` returns one literal
+    list of dicts with text keys, read without running it; ``None`` for any other step."""
+    if node is None or as_dict(node.get("kind")).get("slug") != "data.code":
+        return None
+    source = as_dict(node.get("settings")).get("source")
+    try:
+        tree = ast.parse(source) if isinstance(source, str) else None
+    except SyntaxError:
+        return None
+    returns = [n.value for n in ast.walk(tree) if isinstance(n, ast.Return)] if tree else []
+    if len(returns) != 1 or not isinstance(returns[0], ast.List) or not returns[0].elts:
+        return None
+    keys: set[str] = set()
+    for element in returns[0].elts:
+        if not isinstance(element, ast.Dict):
+            return None
+        for key in element.keys:
+            if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
+                return None
+            keys.add(key.value)
+    return keys
+
+
+def _agent_fields(
+    nodes: list[dict[str, Any]], to_node: Any, fields: dict[str, Any], from_node: Any = None
+) -> None:
     """Refuses a mapping into an agent step that names no message field, or a field the run
-    ignores there. Every other node kind takes any fields."""
+    ignores there, or an ``item`` field the step before plainly never outputs. Every other node
+    kind takes any fields."""
     target = [n for n in nodes if n["id"] == to_node]
     slug = as_dict(target[0].get("kind")).get("slug") if target else None
     if slug not in _AGENT_FIELDS:
@@ -528,6 +568,50 @@ def _agent_fields(nodes: list[dict[str, Any]], to_node: Any, fields: dict[str, A
             "tool.input_invalid",
             "the connection into an agent step must map its message. " + shape,
         )
+    has = _literal_fields(next((n for n in nodes if n["id"] == from_node), None))
+    if has is None:
+        return
+    for value in fields.values():
+        for field in _ITEM_FIELD.findall(value) if isinstance(value, str) else []:
+            if field not in has:
+                raise Failure(
+                    "tool.input_invalid",
+                    _FIELD_NOT_OUTPUT.format(
+                        source=from_node, has=", ".join(sorted(has)), field=field
+                    ),
+                )
+
+
+#: An ``input`` mapping into a step whose agent declares no input fields (an RSS workflow build,
+#: 8 Dec 2026: the example's ``{"input": "{\"title\": item.title, ...}"}`` copied as it is). The
+#: step then never gets its message, and the test failed on fields the items did not have.
+_NO_INPUT_FIELDS = (
+    'the agent "{name}" declares no input fields (input_schema), so its step reads only task: map '
+    'the message into task from a field the step before outputs, e.g. {{"task": "item.url"}}'
+)
+
+
+async def _check_input_field(
+    ctx: Ctx, workflow_id: str, to_node: Any, fields: dict[str, Any]
+) -> None:
+    """Refuses an ``input`` mapping into an ``agent.published`` step whose agent has no input
+    schema with properties. An agent or a workflow that cannot be read is left to the server."""
+    if "input" not in fields:
+        return
+    try:
+        workflow = _object(await ctx.call("workflows.get", path={"workflow_id": workflow_id}))
+        node = next((n for n in _nodes(_graph(workflow)) if n.get("id") == to_node), None)
+        if node is None or as_dict(node.get("kind")).get("slug") != "agent.published":
+            return
+        agent_id = _str(as_dict(node.get("settings")).get("agent_id"))
+        if agent_id is None:
+            return
+        agent = _object(await ctx.call("agents.get", path={"agent_id": agent_id}))
+    except Failure:
+        return
+    if not as_dict(as_dict(agent.get("input_schema")).get("properties")):
+        name = _str(agent.get("name")) or agent_id
+        raise Failure("tool.input_invalid", _NO_INPUT_FIELDS.format(name=name))
 
 
 async def set_mapping(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
@@ -538,6 +622,10 @@ async def set_mapping(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     if has_edge == has_node:
         raise Failure("tool.input_invalid", "name an edge or a node, exactly one")
     value = args["value"]
+    if has_edge and isinstance(value, dict):
+        await _check_input_field(
+            ctx, args["workflow_id"], as_dict(args["edge"]).get("to_node"), value
+        )
 
     def graph(current: dict[str, Any]) -> dict[str, Any] | None:
         nodes, edges = _nodes(current), _edges(current)
@@ -559,7 +647,7 @@ async def set_mapping(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             if not found:
                 raise Failure("tool.input_invalid", "the workflow has no such edge")
             if value:  # an empty mapping clears the edge's: its items pass unchanged
-                _agent_fields(nodes, key[2], value)
+                _agent_fields(nodes, key[2], value, key[0])
             mapping = {"fields": value} if value else None
             if found[0].get("mapping") == mapping:
                 return None
@@ -1203,12 +1291,78 @@ def _live_version(workflow: dict[str, Any]) -> int:
     return version
 
 
-#: A test asked for while a step's agent has no published version (OpenAgenticFramework#733).
-_AGENT_NOT_PUBLISHED = (
-    'step {node} uses the agent "{name}" ({agent}), which has no published version yet, so a '
-    "test run would fail with agent_not_pinned. Ask to publish it first (agents.request_publish), "
-    "and ask for this test once it is published."
+#: A publish asked for after a test that succeeded with nothing in its output (an RSS workflow
+#: build, 8 Dec 2026: the join wrote "[]" and the assistant published it anyway).
+_TEST_OUTPUT_EMPTY = (
+    "No publish card was created: the latest test run ({run_id}) succeeded but its output is "
+    "empty. Find the step where the items were lost (runs.events), fix it and test again; if you "
+    "cannot, tell the person what is empty and why."
 )
+
+
+class _AgentNotLive(Exception):
+    """A test asked for while a step's agent has no published version, or one without its draft's
+    changes: what the step would run is not what was built."""
+
+    def __init__(self, node: str, agent_id: str, name: str, agent: dict[str, Any]) -> None:
+        super().__init__(agent_id)
+        self.node, self.agent_id, self.name, self.agent = node, agent_id, name, agent
+
+
+#: What the test request answers when it asked for its step's agent to be published instead.
+_PUBLISH_ASKED = (
+    'No test was started. Step {node} runs the agent "{name}", whose draft is not published, so '
+    "this asked a person to publish that agent instead: action_id {action}, kind agent publish. "
+    "{next}"
+)
+_PUBLISH_WAITS = (
+    "It waits for their approval. Once approved, call agents.request_publish with agent_id {agent} "
+    "and action_id {action}, then ask for the test again."
+)
+_PUBLISH_APPROVED = (
+    "It was approved automatically: call agents.request_publish with agent_id {agent} and "
+    "action_id {action} now, then ask for the test again."
+)
+
+
+async def _ask_agent_publish(ctx: Ctx, tool: str, needed: _AgentNotLive) -> dict[str, Any]:
+    """The publish card for the agent a test needs, as ``agents.request_publish`` creates it, and
+    an answer naming that card so nothing is said to wait that does not exist."""
+    _, revision = _identity(needed.agent)
+    test = await latest_test(ctx, "agent", needed.agent_id)
+    refusal = test_refusal(test, required=False, step="ask")
+    if refusal is not None:
+        raise Failure("workflow.reference_not_published", refusal)
+    created = _object(
+        await ctx.call(
+            tool,
+            body={
+                "kind": "assistant_change",
+                "run_id": ctx.run_id,
+                "subject": f"Publish this agent: {needed.name}",
+                "description": f"Publish this agent at revision {revision}.\n\n{card_line(test)}",
+                "confirms": {
+                    "operation_id": "publishAgent",
+                    "target_kind": "agent",
+                    "target_id": needed.agent_id,
+                    "revision": revision,
+                },
+            },
+        )
+    )
+    action = _id(created)
+    approved = created.get("status") == "approved"
+    follow = (_PUBLISH_APPROVED if approved else _PUBLISH_WAITS).format(
+        agent=needed.agent_id, action=action
+    )
+    return {
+        "status": "approved" if approved else "waiting_for_approval",
+        "action_id": action,
+        "publishes_agent": needed.agent_id,
+        "note": _PUBLISH_ASKED.format(
+            node=needed.node, name=needed.name, action=action, next=follow
+        ),
+    }
 
 
 #: A step whose agent has a draft newer than the version the step runs (an RSS workflow build, 8 Dec
@@ -1216,8 +1370,89 @@ _AGENT_NOT_PUBLISHED = (
 #: ran the published one and succeeded with an empty result).
 _AGENT_DRAFT_NEWER = (
     'step {node} runs version {version} of the agent "{name}", which has unpublished changes this '
-    "workflow will not use until the agent is published (agents.request_publish)"
+    "workflow will not use until the agent is published: call agents.request_publish with "
+    "agent_id {agent}"
 )
+
+
+#: A step whose agent has no tools (an RSS workflow build, 8 Dec 2026: the step was given the two
+#: feed addresses, had no rss.read, and "classified" the addresses themselves; the test succeeded).
+_AGENT_NO_TOOLS = (
+    'step {node} uses the agent "{name}", which has no tools, so it cannot read a link it is '
+    "given. To read a feed or page, add rss.read or web.fetch (agents.add_tool), put the host in "
+    "its allowed_hosts and publish the agent"
+)
+
+
+#: The tools that reach a site by its host, which an agent may call only on its allowed hosts.
+_WEB_TOOLS = ("rss.read", "web.fetch", "http.get", "http.request")
+_AGENT_NO_HOSTS = (
+    'step {node} uses the agent "{name}", whose {tool} has no allowed host, so it reaches no site: '
+    "put the hosts it reads in its allowed_hosts (agents.update_draft) and publish the agent"
+)
+
+
+#: An agent step given a web address to read, by an agent that lacks what reading it takes (an RSS
+#: workflow build, 8 Dec 2026: the classifier was published with no rss.read, then with one but
+#: answering one category per feed, and each test ran it again).
+_AGENT_CANNOT_READ = (
+    'step {node} gives the agent "{name}" a web address to read, and the agent lacks {missing}: '
+    "add it and publish the agent"
+)
+_ADDRESS_TASK = re.compile(r"\s*item\.(url|link|href|feed|feed_url|address)\s*")
+
+
+def _addressed(workflow: dict[str, Any], node_id: Any) -> bool:
+    """Whether an edge into ``node_id`` maps a bare address field (``item.url``) as its task."""
+    try:
+        edges = _edges(_graph(workflow))
+    except Failure:
+        return False
+    for edge in edges:
+        fields = as_dict(as_dict(edge.get("mapping")).get("fields"))
+        task = fields.get("task")
+        if (
+            edge.get("to_node") == node_id
+            and isinstance(task, str)
+            and _ADDRESS_TASK.fullmatch(task)
+        ):
+            return True
+    return False
+
+
+def _agent_reach(node: Any, name: str, agent: dict[str, Any], addressed: bool) -> list[str]:
+    """What a step's agent lacks to read the sites it is given: with an address as its task, a
+    web tool, an allowed host and an output schema with a list; otherwise only that a tool-less
+    agent cannot read a link, and a web tool with no host reaches nothing."""
+    tools = agent.get("tools")
+    if not isinstance(tools, list):
+        return []
+    web = [
+        t.get("tool_id") for t in tools if isinstance(t, dict) and t.get("tool_id") in _WEB_TOOLS
+    ]
+    hosts = agent.get("allowed_hosts")
+    if addressed:
+        schema = as_dict(agent.get("output_schema"))
+        listed = any(
+            as_dict(p).get("type") == "array" for p in as_dict(schema.get("properties")).values()
+        )
+        missing = [
+            text
+            for lacks, text in (
+                (not web, "rss.read or web.fetch (agents.add_tool)"),
+                (hosts == [], "the sites' hosts in allowed_hosts"),
+                (not listed, "an output_schema with an items list of the fields asked"),
+            )
+            if lacks
+        ]
+        if not missing:
+            return []
+        return [_AGENT_CANNOT_READ.format(node=node, name=name, missing=", ".join(missing))]
+    if tools == []:
+        return [_AGENT_NO_TOOLS.format(node=node, name=name)]
+    if web and hosts == []:
+        return [_AGENT_NO_HOSTS.format(node=node, name=name, tool=web[0])]
+    return []
 
 
 async def _agents_behind(
@@ -1258,16 +1493,21 @@ async def _agents_behind(
         if agent is None:
             continue
         name = _str(agent.get("name")) or agent_id
+        lines += _agent_reach(node.get("id"), name, agent, _addressed(workflow, node.get("id")))
         version = agent.get("current_version")
+        if test and (version is None or agent.get("unpublished_changes") is True):
+            # An RSS workflow build (8 Dec 2026): told to publish the agent first, the assistant
+            # tested the old version again, or said it had asked to publish it and waited for an
+            # approval that did not exist. The test request asks for the publish itself.
+            raise _AgentNotLive(str(node.get("id")), agent_id, name, agent)
         if version is None:
-            if test:
-                raise Failure(
-                    "workflow.reference_not_published",
-                    _AGENT_NOT_PUBLISHED.format(node=node.get("id"), name=name, agent=agent_id),
-                )
             continue
         if agent.get("unpublished_changes") is True:
-            lines.append(_AGENT_DRAFT_NEWER.format(node=node.get("id"), version=version, name=name))
+            lines.append(
+                _AGENT_DRAFT_NEWER.format(
+                    node=node.get("id"), version=version, name=name, agent=agent_id
+                )
+            )
     return f"Warning: {'; '.join(lines)}." if lines else None
 
 
@@ -1315,9 +1555,12 @@ async def _request(
                 _DRAFT_HAS_PROBLEMS.format(problems=describe_problems(problems)),
             )
         agents: dict[str, dict[str, Any] | None] = {}
-        warning = await _agents_behind(
-            ctx, workflow, test=operation == "startWorkflowTestRun", docs=agents
-        )
+        try:
+            warning = await _agents_behind(
+                ctx, workflow, test=operation == "startWorkflowTestRun", docs=agents
+            )
+        except _AgentNotLive as needed:
+            return await _ask_agent_publish(ctx, tool, needed)
         test: dict[str, Any] | None = None
         if operation == "publishWorkflow":
             # OpenAgenticFramework#750: no card until the draft's latest test run has ended and
@@ -1327,6 +1570,11 @@ async def _request(
             refusal = test_refusal(test, required=True, step="ask")
             if refusal is not None:
                 return {"status": "test_not_passed", **_test_run(test), "note": refusal}
+            if test is not None and test is not NOT_REACHED:
+                run = _object(await ctx.call("runs.get", path={"run_id": test["run_id"]}))
+                if empty_output(run):
+                    note = _TEST_OUTPUT_EMPTY.format(run_id=test["run_id"])
+                    return {"status": "test_output_empty", **_test_run(test), "note": note}
             gate = _test_gate(workflow)
             if gate is not None:
                 # OpenAgenticFramework#628: M08 refuses to publish a draft whose latest completed

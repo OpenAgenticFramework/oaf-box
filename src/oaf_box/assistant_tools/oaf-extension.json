@@ -1,6 +1,6 @@
 {
   "name": "oaf/assistant",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "manifest_schema_version": 1,
   "min_platform_version": "0.1.0",
   "runtime": "python",
@@ -178,7 +178,7 @@
     {
       "name": "agents.update_draft",
       "description": "Changes fields of an agent's draft (name, prompt, guidelines, examples, model, engine, engine settings, memory, run time, input schema with defaults, output schema, allowed hosts, connections). Re-reads the draft first; tools are changed with agents.add_tool and agents.remove_tool. Allowed hosts take effect only once a person approves the agent's test run or publish, which lists them; on an agent that has been published, hosts its published version lacks are refused. Set connections to bind the HTTP connection an agent's http.get or http.request calls a path through.",
-      "schema_version": 2,
+      "schema_version": 3,
       "input_schema": {
         "type": "object",
         "properties": {
@@ -325,6 +325,9 @@
           "changed": {
             "type": "boolean"
           },
+          "note": {
+            "type": "string"
+          },
           "change": {
             "type": "object",
             "properties": {
@@ -367,7 +370,7 @@
     {
       "name": "agents.add_tool",
       "description": "Adds a tool to an agent's draft, at its newest version unless one is named. Approval stays on; only a person can turn it off.",
-      "schema_version": 1,
+      "schema_version": 2,
       "input_schema": {
         "type": "object",
         "properties": {
@@ -403,6 +406,9 @@
           },
           "changed": {
             "type": "boolean"
+          },
+          "note": {
+            "type": "string"
           },
           "change": {
             "type": "object",
@@ -446,7 +452,7 @@
     {
       "name": "agents.remove_tool",
       "description": "Removes a tool from an agent's draft.",
-      "schema_version": 1,
+      "schema_version": 2,
       "input_schema": {
         "type": "object",
         "properties": {
@@ -478,6 +484,9 @@
           },
           "changed": {
             "type": "boolean"
+          },
+          "note": {
+            "type": "string"
           },
           "change": {
             "type": "object",
@@ -2368,8 +2377,8 @@
     },
     {
       "name": "workflows.request_test_run",
-      "description": "Asks a person to approve one test run of the draft with this input. Leave input out for a workflow that starts from a feed or a schedule: the test then uses the trigger's real sample, fetched when it starts. No test run exists until you call again with the action id once it is approved: that call starts the run and answers done with its run_id. Read the result with runs.get, with that run_id and wait_s 60. When you call again, leave input out to run the approved input. An answer of approved means it was approved automatically when asked, with nobody asked: call again with the action id at once, and never tell the person it waits for them. A step that uses a published agent (agent.published) runs that agent's published version: publish the agent first (agents.request_publish), then ask for the test.",
-      "schema_version": 3,
+      "description": "Asks a person to approve one test run of the draft with this input. Leave input out for a workflow that starts from a feed or a schedule: the test then uses the trigger's real sample, fetched when it starts. No test run exists until you call again with the action id once it is approved: that call starts the run and answers done with its run_id. Read the result with runs.get, with that run_id and wait_s 60. When you call again, leave input out to run the approved input. An answer of approved means it was approved automatically when asked, with nobody asked: call again with the action id at once, and never tell the person it waits for them. A step that uses a published agent (agent.published) runs that agent's published version: when that agent is not published as it is, no test starts and this asks for the agent's publish instead (publishes_agent names it).",
+      "schema_version": 4,
       "input_schema": {
         "type": "object",
         "properties": {
@@ -2438,6 +2447,9 @@
           },
           "run_id": {
             "type": "string"
+          },
+          "publishes_agent": {
+            "type": "string"
           }
         },
         "required": [
@@ -2449,8 +2461,8 @@
     },
     {
       "name": "workflows.request_publish",
-      "description": "Asks a person to approve publishing the workflow's draft. It first reads the draft's latest test run itself: with no test run, while that run has not ended, or when it ended without succeeding, no card is created and the answer is test_not_passed with that run and what to do; read it with runs.get and tell the person first. The card shows only the revision and that test run as the platform read them. Call again with the action id once they answer; it publishes only after an approval, at the revision they approved, and only if the latest test run has still succeeded. An answer of approved means it was approved automatically when asked, with nobody asked: call again with the action id at once, and never tell the person it waits for them. For a workflow that runs by itself (a schedule, watcher, webhook or email trigger) it also reads whether any step's call will stop and wait for a person on every run; if so, no card is created and the answer is runs_will_wait with each step, tool and fix: tell the person before anything is published and ask them, and call again with runs_wait_accepted set to that answer's accept_with only once they want it published anyway. The card then says every run waits.",
-      "schema_version": 3,
+      "description": "Asks a person to approve publishing the workflow's draft. It first reads the draft's latest test run itself: with no test run, while that run has not ended, or when it ended without succeeding, no card is created and the answer is test_not_passed with that run and what to do; read it with runs.get and tell the person first. When that run succeeded with an empty output, the answer is test_output_empty and no card is created. The card shows only the revision and that test run as the platform read them. Call again with the action id once they answer; it publishes only after an approval, at the revision they approved, and only if the latest test run has still succeeded. An answer of approved means it was approved automatically when asked, with nobody asked: call again with the action id at once, and never tell the person it waits for them. For a workflow that runs by itself (a schedule, watcher, webhook or email trigger) it also reads whether any step's call will stop and wait for a person on every run; if so, no card is created and the answer is runs_will_wait with each step, tool and fix: tell the person before anything is published and ask them, and call again with runs_wait_accepted set to that answer's accept_with only once they want it published anyway. The card then says every run waits.",
+      "schema_version": 4,
       "input_schema": {
         "type": "object",
         "properties": {
@@ -2493,7 +2505,8 @@
               "expired",
               "cancelled",
               "test_not_passed",
-              "runs_will_wait"
+              "runs_will_wait",
+              "test_output_empty"
             ]
           },
           "action_id": {

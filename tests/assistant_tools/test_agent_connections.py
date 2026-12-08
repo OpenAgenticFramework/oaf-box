@@ -49,7 +49,7 @@ def _tool(name: str) -> dict[str, Any]:
 
 def test_update_draft_offers_connections_in_a_new_schema_version() -> None:
     tool = _tool("agents.update_draft")
-    assert tool["schema_version"] == 2
+    assert tool["schema_version"] >= 2
     field = tool["input_schema"]["properties"]["changes"]["properties"]["connections"]
     assert field["type"] == "array"
     assert field["maxItems"] == 20

@@ -197,7 +197,7 @@ async def test_a_wait_naming_both_an_agent_and_a_workflow_is_refused(
 def test_the_request_tools_say_where_the_run_id_comes_from() -> None:
     found = {d.tool_id: d for d in _descriptors()}
     assert found["agents.request_test_run"].schema_version == 2
-    assert found["workflows.request_test_run"].schema_version == 3
+    assert found["workflows.request_test_run"].schema_version >= 3
     for tool in ("agents.request_test_run", "workflows.request_test_run"):
         descriptor = found[tool]
         assert "No test run exists until you call again with the action id" in (

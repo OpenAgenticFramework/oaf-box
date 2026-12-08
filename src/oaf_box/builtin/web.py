@@ -9,6 +9,11 @@ both before anything is sent. A redirect to another allowed host is followed, at
 (``get_following``, M05 A2). HTML is reduced to its text (scripts, styles and markup left out); any
 other text type is returned as it is.
 
+A page that answers an HTTP error (400 or above) fails the call (``platform.unavailable``),
+naming the host and the status, as ``rss.read`` does: a site that refuses the request (403) or is
+down (502) is not a page, and its error page's text read as one let an agent answer with nothing
+as if it had read the site. A refusal by the broker keeps its own code and names the host too.
+
 At most ``MAX_PAGE_BYTES`` are read and ``MAX_TEXT_CHARS`` of text returned. A page cut at either
 says so twice: ``truncated: true``, and a note at the end of its text naming how much of how much
 the model got (OpenAgenticFramework#758).
@@ -17,7 +22,7 @@ the model got (OpenAgenticFramework#758).
 from html.parser import HTMLParser
 from typing import Any
 
-from ._route import Failure, get_following, text
+from ._route import Failure, get_following, split_url, text
 
 MAX_PAGE_BYTES = 2 * 1024 * 1024
 MAX_TEXT_CHARS = 200_000
@@ -65,9 +70,12 @@ def page_text(html: str) -> tuple[str, str]:
 
 def fetch(given: dict[str, Any]) -> dict[str, Any]:
     answer = get_following(str(given["url"]), max_bytes=MAX_PAGE_BYTES)
+    host = split_url(str(given["url"]))[0]
     broker = answer.broker_code()
     if broker is not None:
-        raise Failure(broker, f"the broker refused the request (HTTP {answer.status})")
+        raise Failure(broker, f"could not read {host}: {broker} (HTTP {answer.status})")
+    if answer.status >= 400:
+        raise Failure("platform.unavailable", f"could not read {host} (HTTP {answer.status})")
     kind = answer.headers.get("content-type", "").split(";")[0].strip().lower()
     body = text(answer.body)
     title = ""

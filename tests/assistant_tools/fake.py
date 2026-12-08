@@ -153,6 +153,8 @@ class FakeAssistantApi:
     #: ``getRun``'s answers for a run, one status per read, the last one kept once the others are
     #: used (OpenAgenticFramework#741); a run not named here is ``failed``.
     run_statuses: dict[str, list[str]] = field(default_factory=dict)
+    #: Extra fields of ``getRun``'s answer for a run (its ``output``, ``data_kept``...).
+    run_fields: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: Operations whose next request reaches the API and gets no answer (a read timeout).
     drops: list[str] = field(default_factory=list)
     #: True stores each ``assistant_change`` already approved by the setting, as M9 does for the
@@ -488,7 +490,8 @@ class FakeAssistantApi:
         if op == "getRun":
             statuses = self.run_statuses.get(path["run_id"], ["failed"])
             status = statuses.pop(0) if len(statuses) > 1 else statuses[0]
-            return httpx.Response(200, json={"id": path["run_id"], "status": status})
+            extra = self.run_fields.get(path["run_id"], {})
+            return httpx.Response(200, json={"id": path["run_id"], "status": status, **extra})
         if op == "listRunEvents":
             items = self.events.get(path["run_id"], [])
             after = query.get("after")

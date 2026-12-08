@@ -1,6 +1,6 @@
 {
   "name": "oaf/assistant",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "manifest_schema_version": 1,
   "min_platform_version": "0.1.0",
   "runtime": "python",

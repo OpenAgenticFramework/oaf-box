@@ -436,6 +436,8 @@ async def connect_nodes(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         ids = {n["id"] for n in nodes}
         if edge["from_node"] not in ids or edge["to_node"] not in ids:
             raise Failure("tool.input_invalid", "both nodes must be in the workflow")
+        if "mapping" in args:
+            _agent_fields(nodes, edge["to_node"], args["mapping"])
         if any(_key(e) == _key(edge) for e in edges):
             return None  # already connected: set_mapping changes a mapping
         return {"nodes": nodes, "edges": [*edges, edge]}
@@ -489,6 +491,44 @@ def _no_assignment(fields: dict[str, Any]) -> None:
         )
 
 
+#: The fields an agent step reads from the mapping on the connection into it, by kind: the
+#: message ``task`` with its ``fields``, and for a published agent its structured ``input``.
+#: The run ignores any other field, and an edge with neither ``task`` nor ``input`` gives the
+#: step no message (graph rule ``agent_task_missing``, run-time ``step.agent_message_missing``).
+_AGENT_FIELDS = {
+    "agent.published": frozenset({"task", "fields", "input"}),
+    "agent.quick": frozenset({"task", "fields"}),
+}
+_AGENT_MESSAGE = {
+    "agent.published": frozenset({"task", "input"}),
+    "agent.quick": frozenset({"task"}),
+}
+
+#: The accepted shape for an inline agent, which has no input fields.
+_QUICK_MESSAGE_SHAPE = 'Into an agent step, map its message into task, e.g. {"task": "item.title"}.'
+
+
+def _agent_fields(nodes: list[dict[str, Any]], to_node: Any, fields: dict[str, Any]) -> None:
+    """Refuses a mapping into an agent step that names no message field, or a field the run
+    ignores there. Every other node kind takes any fields."""
+    target = [n for n in nodes if n["id"] == to_node]
+    slug = as_dict(target[0].get("kind")).get("slug") if target else None
+    if slug not in _AGENT_FIELDS:
+        return
+    shape = AGENT_MESSAGE_SHAPE if slug == "agent.published" else _QUICK_MESSAGE_SHAPE
+    ignored = sorted(set(fields) - _AGENT_FIELDS[slug])
+    if ignored:
+        raise Failure(
+            "tool.input_invalid",
+            f"an agent step never reads {', '.join(ignored)} from the connection into it. " + shape,
+        )
+    if not _AGENT_MESSAGE[slug] & set(fields):
+        raise Failure(
+            "tool.input_invalid",
+            "the connection into an agent step must map its message. " + shape,
+        )
+
+
 async def set_mapping(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     """Sets where expressions sit: an edge's mapping (``edge``), or one setting of a node
     (``node_id`` and ``setting``, ``fields`` by default): an object is stored as a mapping
@@ -517,6 +557,8 @@ async def set_mapping(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             found = [e for e in edges if _key(e) == key]
             if not found:
                 raise Failure("tool.input_invalid", "the workflow has no such edge")
+            if value:  # an empty mapping clears the edge's: its items pass unchanged
+                _agent_fields(nodes, key[2], value)
             mapping = {"fields": value} if value else None
             if found[0].get("mapping") == mapping:
                 return None

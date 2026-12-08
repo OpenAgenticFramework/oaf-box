@@ -1806,3 +1806,77 @@ async def test_a_holed_text_may_hold_an_equals_sign(box: Box) -> None:
         "workflows.set_mapping", workflow_id=wf, edge=edge, value={"task": "Score = {{ item.n }}"}
     )
     assert text.error is None
+
+
+async def test_an_agent_step_needs_task_or_input_on_the_connection(box: Box) -> None:
+    wf = _with_agent_step(box)
+    edge = {"from_node": "items", "to_node": "classify"}
+    for value in ({"message": "item.url"}, {"fields": "item"}, {"task": "item.t", "url": "x"}):
+        refused = await box.run("workflows.set_mapping", workflow_id=wf, edge=edge, value=value)
+        assert refused.error is not None and refused.error.code == "tool.input_invalid", value
+        assert '{"task": "item.title"}' in (refused.error.message or ""), value
+    connected = await box.run(
+        "workflows.connect_nodes",
+        workflow_id=wf,
+        from_node="items",
+        to_node="classify",
+        to_port="other",
+        mapping={"message": "item.url"},
+    )
+    assert connected.error is not None and connected.error.code == "tool.input_invalid"
+    assert '{"task": "item.title"}' in (connected.error.message or "")
+    assert "updateWorkflowDraft" not in box.api.operations()
+
+    for value in (
+        {"task": "item.url", "fields": "item"},
+        {"input": '{"title": item.title}'},
+        {},  # clears the mapping: the items pass unchanged
+    ):
+        mapped = await box.run("workflows.set_mapping", workflow_id=wf, edge=edge, value=value)
+        assert mapped.error is None, value
+
+
+async def test_an_inline_agent_step_needs_task(box: Box) -> None:
+    wf = box.api.add_workflow(
+        graph={
+            "nodes": [
+                {"id": "items", "kind": SET, "mode": "per_item", "settings": {}},
+                {
+                    "id": "ask",
+                    "kind": {"slug": "agent.quick", "version": 1},
+                    "mode": "per_item",
+                    "settings": {},
+                },
+            ],
+            "edges": [],
+        }
+    )
+    refused = await box.run(
+        "workflows.connect_nodes",
+        workflow_id=wf,
+        from_node="items",
+        to_node="ask",
+        mapping={"input": '{"title": item.title}'},
+    )
+    assert refused.error is not None and refused.error.code == "tool.input_invalid"
+    assert (refused.error.message or "").endswith('e.g. {"task": "item.title"}.')
+    connected = await box.run(
+        "workflows.connect_nodes",
+        workflow_id=wf,
+        from_node="items",
+        to_node="ask",
+        mapping={"task": "item.title"},
+    )
+    assert connected.error is None
+
+
+async def test_other_steps_take_any_mapping(box: Box) -> None:
+    wf = _with_agent_step(box)
+    connected = await box.run(
+        "workflows.connect_nodes",
+        workflow_id=wf,
+        from_node="classify",
+        to_node="items",
+        mapping={"message": "item.answer"},
+    )
+    assert connected.error is None

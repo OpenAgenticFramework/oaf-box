@@ -199,6 +199,32 @@ async def get(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     return {"agent": _object(await ctx.call("agents.get", path={"agent_id": args["agent_id"]}))}
 
 
+#: A schema whose ``properties`` holds something that is not a schema (an RSS workflow build, 8 Dec
+#: 2026: ``required`` written inside ``properties``). The API answered only ``request.validation``,
+#: and the assistant dropped the output schema, so the agent's answers lost their shape.
+PROPERTY_SHAPE = (
+    "{where} is not a schema: each entry of properties is a field name with its own schema "
+    'object. "required" is a list of field names beside "properties", never inside it, e.g. '
+    '{{"type": "object", "properties": {{"title": {{"type": "string"}}}}, "required": ["title"]}}'
+)
+
+
+def _check_properties(schema: dict[str, Any], where: str) -> None:
+    """Refuses a schema, at any depth of ``properties`` and ``items``, with a property that is not
+    a schema object."""
+    properties = schema.get("properties")
+    if isinstance(properties, dict):
+        for name, sub in properties.items():
+            if not isinstance(sub, dict):
+                raise Failure(
+                    "tool.input_invalid", PROPERTY_SHAPE.format(where=f"{where}.properties.{name}")
+                )
+            _check_properties(sub, f"{where}.properties.{name}")
+    items = schema.get("items")
+    if isinstance(items, dict):
+        _check_properties(items, f"{where}.items")
+
+
 # ---------------------------------------------------------------- writes
 
 
@@ -235,6 +261,9 @@ async def update_draft(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         _check_model_shape(changes["model"])
     if "connections" in changes:
         _check_connections(changes["connections"])
+    for field in ("output_schema", "input_schema"):
+        if isinstance(changes.get(field), dict):
+            _check_properties(changes[field], field)
 
     def body(agent: dict[str, Any]) -> dict[str, Any] | None:
         moved = {k: v for k, v in changes.items() if agent.get(k) != v}
@@ -282,6 +311,15 @@ async def lock(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     if step == "agents.lock.release":
         return {"held": False}
     return {"held": True, "lock": _object(answer)}
+
+
+#: Said when a change lands on the draft of an agent that has a published version (an RSS workflow
+#: build, 8 Dec 2026: after adding rss.read the assistant said the agent was updated, never asked
+#: to publish it, and each workflow test ran the old version).
+DRAFT_ONLY = (
+    "Saved to the draft only: published version {version}, which workflows and runs use, does "
+    "not have it. Call agents.request_publish with agent_id {agent} when the draft is ready."
+)
 
 
 async def _change_draft(
@@ -345,11 +383,24 @@ async def _change_draft(
         target_id=agent_id,
         revision_after=revision_after,
     )
-    return {"agent": changed, "changed": True, "change": change}
+    out: dict[str, Any] = {"agent": changed, "changed": True, "change": change}
+    live = changed.get("current_version")
+    if isinstance(live, int) and not isinstance(live, bool):
+        out["note"] = DRAFT_ONLY.format(version=live, agent=agent_id)
+    return out
     raise AssertionError("unreachable")  # pragma: no cover - the loop returns or raises
 
 
 # ---------------------------------------------------------------- requests for a person
+
+
+#: Said when a used publish approval is given again while the draft has changed since (an RSS
+#: workflow build, 8 Dec 2026: the assistant reused the old action id after editing the agent, read
+#: "already_used" as published, and waited for a publish nobody had been asked for).
+USED_BEFORE_CHANGES = (
+    "That approval was already used to publish version {version}. The draft has changed since "
+    "and no publish of it is pending: call agents.request_publish without action_id to ask again."
+)
 
 
 #: The line of a test run's pending action that binds its input and thread key.
@@ -504,7 +555,12 @@ async def _request(
     if status != "approved":
         return {"status": status if isinstance(status, str) else "rejected"}
     if action.get("used_at") is not None:
-        return {"status": "already_used", "action_id": action_id}
+        used: dict[str, Any] = {"status": "already_used", "action_id": action_id}
+        if operation == "publishAgent":
+            agent = _object(await ctx.call("agents.get", path={"agent_id": agent_id}))
+            if agent.get("unpublished_changes") is True:
+                used["note"] = USED_BEFORE_CHANGES.format(version=agent.get("current_version"))
+        return used
     if operation == "publishAgent":
         # Again before the publish: a test asked for since the approval may still be running or
         # may have failed. The approval is not used, so the same one works once it succeeds.

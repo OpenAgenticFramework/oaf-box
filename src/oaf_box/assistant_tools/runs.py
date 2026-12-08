@@ -24,6 +24,7 @@ __all__ = [
     "NOT_REACHED",
     "POLL_S",
     "card_line",
+    "empty_output",
     "events",
     "is_empty",
     "get",
@@ -133,6 +134,10 @@ async def _failed_calls(ctx: Ctx, run_id: str, run: dict[str, Any]) -> dict[str,
     failed: list[dict[str, Any]] = []
     found: dict[str, Any] = {}
     after: str | None = None
+    url_steps: list[str] = []
+    children: list[str] = []
+    step_nodes: dict[str, str] = {}
+    address_only: list[str] = []
     for _ in range(EVENT_PAGES):
         page = await events(ctx, {"run_id": run_id, "limit": EVENT_PAGE_ROWS, **_after(after)})
         items = page.get("items")
@@ -140,6 +145,9 @@ async def _failed_calls(ctx: Ctx, run_id: str, run: dict[str, Any]) -> dict[str,
             raise Failure("tool.output_invalid", "the API answered no list of events")
         for item in items:
             payload = item.get("payload") if isinstance(item, dict) else None
+            if isinstance(payload, dict):
+                _gather_url_tasks(item.get("type"), payload, url_steps, children)
+                _gather_address_only(item.get("type"), payload, step_nodes, address_only)
             if item.get("type") != "run.tool_call.completed" or not isinstance(payload, dict):
                 continue
             error = payload.get("error")
@@ -158,7 +166,110 @@ async def _failed_calls(ctx: Ctx, run_id: str, run: dict[str, Any]) -> dict[str,
         found["events_not_all_read"] = True
     if failed:
         found.update(failed_tool_calls=failed, note=FAILED_CALLS.format(count=len(failed)))
+    if address_only:
+        note = ADDRESS_NOT_CONTENT.format(detail="; ".join(address_only))
+        found["note"] = f"{found['note']} {note}" if "note" in found else note
+    if url_steps and children and not await _any_tool_call(ctx, children):
+        found["links_not_read"] = url_steps
+        note = LINKS_NOT_READ.format(steps=", ".join(url_steps))
+        found["note"] = f"{found['note']} {note}" if "note" in found else note
     return found
+
+
+#: Said with ``links_not_read`` (an RSS workflow build, 8 Dec 2026): the agent step was given the
+#: two feed addresses as its task, had no tool to read them, and classified the addresses.
+#: The test succeeded and the assistant published a file of two made-up rows.
+LINKS_NOT_READ = (
+    "Step {steps} got only a web address and its agent called no tool, so this output is not the "
+    "feed's or page's content. Give the agent rss.read or web.fetch and the host in its "
+    "allowed_hosts, publish it, and test again before you say it works."
+)
+#: Said when a step looked for a field the items lack and they carry only a web address (an RSS
+#: workflow build, 8 Dec 2026: three tests failed on ``item.title`` with "item has: url" and the
+#: assistant kept mapping feed fields into the agent step, as if the address were the feed).
+ADDRESS_NOT_CONTENT = (
+    '{detail}: an address, not its content. Map {{"task": "item.url"}} into the agent step, '
+    "give that agent rss.read or web.fetch, the host in its allowed_hosts and an output_schema "
+    "with an items list, publish it, then test again."
+)
+_FIELD_MISSING = re.compile(r'field "([^"]+)" not found in item [0-9]+; item has: (.+)')
+#: The fields that hold an address rather than content.
+_ADDRESS_FIELDS = frozenset({"url", "link", "href", "feed", "feed_url", "source", "address"})
+
+
+def _gather_address_only(
+    kind: Any, payload: dict[str, Any], step_nodes: dict[str, str], found: list[str]
+) -> None:
+    """From one event: each step's node, and each step that failed looking for a field when its
+    items held nothing but address fields."""
+    step = payload.get("step_id")
+    if kind == "run.step.started" and isinstance(step, str):
+        node = payload.get("node_id")
+        if isinstance(node, str):
+            step_nodes[step] = node
+        return
+    if kind != "run.step.failed":
+        return
+    error = payload.get("error")
+    message = error.get("message") if isinstance(error, dict) else None
+    if not (isinstance(error, dict) and error.get("code") == "expression.field_missing"):
+        return
+    match = _FIELD_MISSING.fullmatch(message.strip()) if isinstance(message, str) else None
+    if match is None:
+        return
+    has = [f.strip() for f in match.group(2).split(",") if f.strip()]
+    if not has or not set(has) <= _ADDRESS_FIELDS or match.group(1) in _ADDRESS_FIELDS:
+        return
+    node = step_nodes.get(step) if isinstance(step, str) else None
+    where = f"Step {node}" if node else "A step"
+    line = f'{where} looked for "{match.group(1)}" but its items have only {", ".join(has)}'
+    if line not in found:
+        found.append(line)
+
+
+#: A task that is nothing but one web address.
+_BARE_URL = re.compile(r"\s*https?://\S+\s*")
+#: How many of a workflow run's agent step runs are read for their tool calls.
+CHILD_RUNS_READ = 5
+
+
+def _gather_url_tasks(
+    kind: Any, payload: dict[str, Any], url_steps: list[str], children: list[str]
+) -> None:
+    """From one event of a workflow run: a step started with a bare web address as an item's
+    ``task`` (an agent step's message), and each child run it started."""
+    if kind == "run.child.started":
+        child = payload.get("child_run_id")
+        if isinstance(child, str) and _RUN_ID.fullmatch(child) and child not in children:
+            children.append(child)
+    elif kind == "run.step.started":
+        given = payload.get("input")
+        node = payload.get("node_id")
+        tasks = (
+            [i.get("task") for i in given if isinstance(i, dict)] if isinstance(given, list) else []
+        )
+        if (
+            isinstance(node, str)
+            and node not in url_steps
+            and any(isinstance(t, str) and _BARE_URL.fullmatch(t) for t in tasks)
+        ):
+            url_steps.append(node)
+
+
+async def _any_tool_call(ctx: Ctx, children: list[str]) -> bool:
+    """Whether any of the first ``CHILD_RUNS_READ`` child runs started a tool call. A child whose
+    events cannot be read counts as one that did, so nothing is said that was not seen."""
+    for child in children[:CHILD_RUNS_READ]:
+        try:
+            page = await events(ctx, {"run_id": child, "limit": EVENT_PAGE_ROWS})
+        except Failure:
+            return True
+        items = page.get("items")
+        if not isinstance(items, list) or len(items) >= EVENT_PAGE_ROWS:
+            return True
+        if any(isinstance(e, dict) and e.get("type") == "run.tool_call.started" for e in items):
+            return True
+    return False
 
 
 #: Said with ``empty_output``: a run that produced nothing still ends ``succeeded``.
@@ -201,7 +312,7 @@ def _json_for_nothing(text: str) -> bool:
     return parsed is None or (isinstance(parsed, (list, dict)) and is_empty(parsed))
 
 
-def _empty_output(run: dict[str, Any]) -> bool:
+def empty_output(run: dict[str, Any]) -> bool:
     """A succeeded run whose output was kept and is empty. A run that kept no data
     (``summary_only``, or ``data_kept`` false) or answered no ``output`` field is not judged."""
     if run.get("status") != "succeeded" or "output" not in run:
@@ -215,7 +326,7 @@ async def _notes(ctx: Ctx, run_id: str, run: dict[str, Any]) -> dict[str, Any]:
     """What an ended run's answer adds: its failed tool calls, and ``empty_output`` with a note
     when it succeeded with nothing. Both notes are kept when both apply."""
     found = await _failed_calls(ctx, run_id, run)
-    if _empty_output(run):
+    if empty_output(run):
         notes = [found["note"]] if "note" in found else []
         found.update(empty_output=True, note=" ".join([*notes, EMPTY_OUTPUT]))
     return found

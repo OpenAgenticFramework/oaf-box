@@ -701,15 +701,23 @@ def _ms(started: float) -> int:
 #: and before the confirmed publish (OpenAgenticFramework#750). A workflow publish request also
 #: reads each agent its steps call and each step tool's effect (``agents.get``,
 #: ``tools.describe``), to say before a card that every unattended run would wait for a person
-#: (OpenAgenticFramework#788); only the effect of a description is used, never its text.
+#: (OpenAgenticFramework#788); only the effect of a description is used, never its text. It reads
+#: that test run (``runs.get``) to refuse a card when its output is empty.
 #: ``runs.get`` reads an ended run's events for its failed tool calls. ``workflows.get`` and both
 #: workflow requests read each step's agent to say when it has unpublished changes.
+#: ``workflows.set_mapping`` and ``workflows.connect_nodes`` read the step's agent to refuse an
+#: ``input`` mapping into an agent that declares no input fields. ``workflows.request_test_run``
+#: reads a step agent's latest test (``runs.get.list``) when it asks for that agent's publish.
 _CROSS_READS: dict[str, frozenset[str]] = {
     "workflows.get": frozenset({"agents.get"}),
-    "workflows.request_test_run": frozenset({"agents.get"}),
+    "workflows.request_test_run": frozenset({"agents.get", "runs.get.list"}),
+    "workflows.set_mapping": frozenset({"agents.get"}),
+    "workflows.connect_nodes": frozenset({"agents.get"}),
     "agents.request_publish": frozenset({"runs.get.list"}),
     "runs.get": frozenset({"runs.events"}),
-    "workflows.request_publish": frozenset({"runs.get.list", "agents.get", "tools.describe"}),
+    "workflows.request_publish": frozenset(
+        {"runs.get.list", "runs.get", "agents.get", "tools.describe"}
+    ),
 }
 
 

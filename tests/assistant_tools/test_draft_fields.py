@@ -234,3 +234,37 @@ def test_the_unknown_model_wording() -> None:
     message = agents.model_refusal({"reason": "model_not_found", "providers": []})
     assert message.startswith("the model was not changed: that provider has no model by that name")
     assert "provider ids are" not in message
+
+
+#: Seen building an RSS workflow (8 Dec 2026): ``required`` inside ``properties``. The API answered
+#: only ``request.validation`` and the assistant dropped the schema.
+REQUIRED_INSIDE = {
+    "type": "object",
+    "properties": {"title": {"type": "string"}, "required": ["title"]},
+}
+NESTED_BAD = {
+    "type": "object",
+    "properties": {
+        "items": {"type": "array", "items": {"type": "object", "properties": {"x": "string"}}}
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("field", "schema", "where"),
+    [
+        ("output_schema", REQUIRED_INSIDE, "output_schema.properties.required"),
+        ("output_schema", NESTED_BAD, "output_schema.properties.items.items.properties.x"),
+        ("input_schema", REQUIRED_INSIDE, "input_schema.properties.required"),
+    ],
+)
+async def test_a_property_that_is_not_a_schema_is_refused_before_any_call(
+    box: Box, field: str, schema: dict[str, Any], where: str
+) -> None:
+    agent = box.api.add_agent(output_schema=None)
+    result = await box.run("agents.update_draft", agent_id=agent, changes={field: schema})
+    assert result.error is not None
+    assert result.error.code == "tool.input_invalid"
+    assert result.error.message.startswith(f"{where} is not a schema")
+    assert '"required" is a list of field names beside "properties"' in result.error.message
+    assert not [r for r in box.api.requests if r.operation == "updateAgentDraft"]

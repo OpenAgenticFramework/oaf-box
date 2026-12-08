@@ -176,8 +176,9 @@ EXPECTED: dict[str, list[str]] = {
     "recipes.find": ["listRecipes"],
     "workflows.lock": ["renewWorkflowLock"],
     "workflows.request_test_run": ["getWorkflow", "createPendingAction"],
-    # The draft's latest test run is read before the card (OpenAgenticFramework#750).
-    "workflows.request_publish": ["getWorkflow", "listRuns", "createPendingAction"],
+    # The draft's latest test run is read before the card (OpenAgenticFramework#750), and then
+    # that run, whose output must not be empty.
+    "workflows.request_publish": ["getWorkflow", "listRuns", "getRun", "createPendingAction"],
     "workflows.request_triggers": ["getWorkflow", "createPendingAction"],
 }
 

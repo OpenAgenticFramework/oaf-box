@@ -8,9 +8,9 @@ one item out), then changed its draft to return ``{"items": [...]}`` and never p
 The workflow test ran version 1, the join step got no ``items``, the result was empty, and the
 test succeeded. Nothing said the workflow ran an older agent than the one just edited.
 
-So ``workflows.get``, ``workflows.request_test_run`` and ``workflows.request_publish`` name each
-agent step whose agent has unpublished changes, in the answer's note and on the card. They warn and
-never refuse.
+So ``workflows.get`` and ``workflows.request_publish`` name each agent step whose agent has
+unpublished changes, in the answer's note and on the card, and ``workflows.request_test_run``
+refuses until the agent is published.
 """
 
 from typing import Any
@@ -22,8 +22,8 @@ from tests.assistant_tools.test_tools import SCHEMA, Box
 #: Written out, not imported: the words the model and the person read are the expectation.
 WARNING = (
     'Warning: step classify runs version 1 of the agent "News topic classifier", which has '
-    "unpublished changes this workflow will not use until the agent is published "
-    "(agents.request_publish)."
+    "unpublished changes this workflow will not use until the agent is published: call "
+    "agents.request_publish with agent_id {agent}."
 )
 
 
@@ -56,6 +56,7 @@ def _agent(box: Box, *, changed: bool) -> str:
         state="published",
         current_version=1,
         unpublished_changes=changed,
+        tools=[{"tool_id": "rss.read", "schema_version": 1}],
     )
 
 
@@ -69,10 +70,11 @@ def test_workflows_get_is_at_schema_version_2() -> None:
 
 async def test_get_names_an_agent_step_whose_agent_has_unpublished_changes() -> None:
     box = Box()
-    wf = _workflow(box, _agent(box, changed=True))
+    agent = _agent(box, changed=True)
+    wf = _workflow(box, agent)
     out = await box.run("workflows.get", workflow_id=wf)
     assert out.error is None, out.error
-    assert out.output["note"] == WARNING
+    assert out.output["note"] == WARNING.format(agent=agent)
     assert out.output["workflow"]["id"] == wf
 
 
@@ -92,18 +94,61 @@ async def test_get_still_answers_when_the_agent_cannot_be_read() -> None:
     assert "note" not in out.output
 
 
-@pytest.mark.parametrize(
-    ("tool", "args"),
-    [("workflows.request_test_run", {"input": {"title": "x"}}), ("workflows.request_publish", {})],
-)
+async def test_a_test_asks_for_the_agent_publish_instead() -> None:
+    """With only the warning, the assistant tested the old version again, or said it had asked to
+    publish the agent and waited for an approval that did not exist (8 Dec 2026)."""
+    box = Box()
+    agent = _agent(box, changed=True)
+    wf = _workflow(box, agent)
+    out = await box.run("workflows.request_test_run", workflow_id=wf, input={"title": "x"})
+    assert out.error is None, out.error
+    action = out.output["action_id"]
+    assert out.output == {
+        "status": "waiting_for_approval",
+        "action_id": action,
+        "publishes_agent": agent,
+        "note": (
+            'No test was started. Step classify runs the agent "News topic classifier", whose '
+            "draft is not published, so this asked a person to publish that agent instead: "
+            f"action_id {action}, kind agent publish. It waits for their approval. Once approved, "
+            f"call agents.request_publish with agent_id {agent} and action_id {action}, then ask "
+            "for the test again."
+        ),
+    }
+    card = box.api.actions[action]
+    assert (card["subject"], card["confirms"]["operation_id"]) == (
+        "Publish this agent: News topic classifier",
+        "publishAgent",
+    )
+
+
+async def test_the_publish_it_asked_for_is_confirmed_by_agents_request_publish() -> None:
+    box = Box()
+    agent = _agent(box, changed=True)
+    wf = _workflow(box, agent)
+    out = await box.run("workflows.request_test_run", workflow_id=wf, input={"title": "x"})
+    box.api.answer(out.output["action_id"], "approve")
+    done = await box.run(
+        "agents.request_publish", agent_id=agent, action_id=out.output["action_id"]
+    )
+    assert done.error is None, done.error
+    assert done.output["status"] == "done"
+
+
+def test_the_test_tool_is_at_schema_version_4() -> None:
+    assert SCHEMA["workflows.request_test_run"] == 4
+
+
+@pytest.mark.parametrize(("tool", "args"), [("workflows.request_publish", {})])
 async def test_a_request_warns_the_assistant_and_the_card(tool: str, args: dict[str, Any]) -> None:
     box = Box()
-    wf = _workflow(box, _agent(box, changed=True))
+    agent = _agent(box, changed=True)
+    wf = _workflow(box, agent)
     out = await box.run(tool, workflow_id=wf, **args)
     assert out.error is None, out.error
     assert out.output["status"] == "waiting_for_approval"
-    assert out.output["note"].startswith(WARNING)
-    assert WARNING in _card(box, out.output["action_id"])
+    assert out.output["note"].startswith(WARNING.format(agent=agent))
+    assert WARNING.format(agent=agent) in _card(box, out.output["action_id"])
 
 
 @pytest.mark.parametrize(

@@ -428,6 +428,7 @@ async def connect_nodes(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         "to_port": args.get("to_port", "main"),
     }
     if "mapping" in args:
+        _no_assignment(args["mapping"])
         edge["mapping"] = {"fields": args["mapping"]}
 
     def graph(current: dict[str, Any]) -> dict[str, Any] | None:
@@ -461,6 +462,33 @@ async def disconnect(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     return await _change_graph(ctx, "workflows.disconnect", args["workflow_id"], graph)
 
 
+#: The agent step kinds: their message comes from the mapping on the edge into them
+#: (``task``, or ``input`` for an agent with input fields); ``thread_key`` is their one
+#: expression setting.
+_AGENT_KINDS = frozenset({"agent.published", "agent.quick"})
+
+#: The accepted shape, said in every refusal that is about it.
+AGENT_MESSAGE_SHAPE = (
+    "Into an agent step, call workflows.set_mapping with edge {from_node, to_node} and value "
+    '{"task": "item.title"}; for an agent with input fields, value '
+    '{"input": "{\\"title\\": item.title}"}, the map literal as one string.'
+)
+
+#: ``task = item.title``: an assignment written where only the expression goes.
+_ASSIGNMENT = re.compile(r"\s*[A-Za-z_][A-Za-z0-9_.]*\s*=(?!=)")
+
+
+def _no_assignment(fields: dict[str, Any]) -> None:
+    """Refuses a mapping value written as ``field = expression``: the key is the field. A text
+    with ``{{ }}`` holes is text and may hold an ``=``."""
+    if any(isinstance(v, str) and "{{" not in v and _ASSIGNMENT.match(v) for v in fields.values()):
+        raise Failure(
+            "tool.input_invalid",
+            "a mapping value is the expression only, never field = expression. "
+            + AGENT_MESSAGE_SHAPE,
+        )
+
+
 async def set_mapping(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     """Sets where expressions sit: an edge's mapping (``edge``), or one setting of a node
     (``node_id`` and ``setting``, ``fields`` by default): an object is stored as a mapping
@@ -474,7 +502,11 @@ async def set_mapping(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         nodes, edges = _nodes(current), _edges(current)
         if has_edge:
             if not isinstance(value, dict):
-                raise Failure("tool.input_invalid", "an edge's mapping is an object of fields")
+                raise Failure(
+                    "tool.input_invalid",
+                    "an edge's mapping is an object of fields. " + AGENT_MESSAGE_SHAPE,
+                )
+            _no_assignment(value)
             wanted = as_dict(args["edge"])
             key = (
                 wanted.get("from_node"),
@@ -495,6 +527,13 @@ async def set_mapping(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
             raise Failure("tool.input_invalid", "the workflow has no such node")
         settings = as_dict(target[0].get("settings"))
         setting = args.get("setting", "fields")
+        slug = as_dict(target[0].get("kind")).get("slug")
+        if slug in _AGENT_KINDS and setting != "thread_key":
+            raise Failure(
+                "tool.input_invalid",
+                "an agent step takes its message on the connection into it, not as a setting. "
+                + AGENT_MESSAGE_SHAPE,
+            )
         # An object is a mapping and is stored as M08's ``Mapping`` (``{"fields": ...}``), the
         # shape of a mapping slot in every kind's settings schema; text and lists as they are.
         stored = {"fields": value} if isinstance(value, dict) else value

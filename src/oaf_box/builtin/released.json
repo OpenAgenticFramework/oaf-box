@@ -47,7 +47,8 @@
       "0.12.0": "sha256:846d9ee51efc0cf33a834c745b86bc89302685050eaa86f7d86640ad699208c0",
       "0.13.0": "sha256:cfd8dadf6a9c61d476c572c6cda51548a41c6d13a0dc8d8c262d7c4c523f4a01",
       "0.14.0": "sha256:aea05e30be2261dc0f5eed73d7c40285e990bfebf717b1b2dbcc7759abbe11c8",
-      "0.15.0": "sha256:27845ec5d2b5c8a61d8d9aa144de85e2e500ec6054ab4bc614c3d0c63616c7fa"
+      "0.15.0": "sha256:27845ec5d2b5c8a61d8d9aa144de85e2e500ec6054ab4bc614c3d0c63616c7fa",
+      "0.16.0": "sha256:f46199a11b26ca390fe12b05a76bef3b8e7085f9761222ec62f1e5b28f6d3790"
     },
     "tools": {
       "agents.add_tool@1": "sha256:c266fe77fb185c0e895a00d03b1294401482ec283ce0f0762bebb0269d0a63de",
@@ -89,6 +90,7 @@
       "workflows.check_expression@2": "sha256:56d5857c809aee44bc4d3753e367235e62c5d52cffcdf88afd6a959eeb6732ce",
       "workflows.check_expression@3": "sha256:e7c711794cf36f457c07b34350230a570b0ca194c1d4f409c52756055363e49a",
       "workflows.connect_nodes@1": "sha256:983b68c3e49c7f205ad48373a14cbd381d8a93c5e92d4184112fc011523f9bdf",
+      "workflows.connect_nodes@2": "sha256:36ca3edc54a4a9dc74c7d56dbe26fd9f87befa2ef3f52560cef3af09d5d68304",
       "workflows.create@1": "sha256:223c46fc797718190ab5857b52deb6ea58b8aab081ff36e8117da87fa70861e1",
       "workflows.disconnect@1": "sha256:9240aee4f85f1fca31d3e468b5aff115ac83161d8ef2b191050c60df48f47796",
       "workflows.get@1": "sha256:b5eae2e1618e0563c086958c3abe2a0542c6b3520c7da58b0a6a459f4bdfae6a",
@@ -101,7 +103,8 @@
       "workflows.request_test_run@2": "sha256:ec643829c6b077f5df487e119ea52f041135516f2d20e7eb0f35370180432f43",
       "workflows.request_test_run@3": "sha256:613311bde6088564b65af3613154abce14c00cbd7c0e2297db18c43a301f998e",
       "workflows.request_triggers@1": "sha256:fc20129e3c0b272bc239c656cf33c35e78aa8b49723cea410f22cad76090acdf",
-      "workflows.set_mapping@1": "sha256:f047b345665e382425dff6c4e5c83bde05d099ec7aaef321463eef9ad957b86b"
+      "workflows.set_mapping@1": "sha256:f047b345665e382425dff6c4e5c83bde05d099ec7aaef321463eef9ad957b86b",
+      "workflows.set_mapping@2": "sha256:d21124e3f79acd25535f7c65ebc8fbaf80e7ae2c19fb07c398468e527b2280a1"
     }
   }
 }

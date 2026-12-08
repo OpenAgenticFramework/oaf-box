@@ -1,6 +1,6 @@
 {
   "name": "oaf/assistant",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "manifest_schema_version": 1,
   "min_platform_version": "0.1.0",
   "runtime": "python",
@@ -1781,8 +1781,8 @@
     },
     {
       "name": "workflows.connect_nodes",
-      "description": "Connects an output port of one node to an input port of another, optionally with a mapping of fields.",
-      "schema_version": 1,
+      "description": "Connects an output port of one node to an input port of another, optionally with a mapping of fields. Into an agent step the mapping sits on the connection into it, never as a setting of the step: its message is the field task, e.g. {\"task\": \"item.title\"} or {\"task\": \"Title: {{item.title}} Link: {{item.link}}\"}, the expression only, never task = .... For an agent whose input_schema (agents.get) has properties, ONE field input whose value is a CEL map literal written as one string, e.g. {\"input\": \"{\\\"title\\\": item.title, \\\"summary\\\": item.summary}\"}; never a nested object, never keys like input.title, no task, and no separate step that builds them.",
+      "schema_version": 2,
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1828,7 +1828,7 @@
               "minLength": 1,
               "maxLength": 4096
             },
-            "description": "Field name -> a CEL expression, or a text with {{ }} holes. Into an agent step: task is the message. For an agent whose input_schema (agents.get) has properties, the mapping on the connection INTO the agent step is ONE field named input whose CEL expression is a map literal of those fields, e.g. input = {\"title\": item.title, \"summary\": item.summary}; never keys like input.title (refused), no task, and no separate step that builds them."
+            "description": "Field name -> a CEL expression, or a text with {{ }} holes. Into an agent step the mapping sits on the connection into it, never as a setting of the step: its message is the field task, e.g. {\"task\": \"item.title\"} or {\"task\": \"Title: {{item.title}} Link: {{item.link}}\"}, the expression only, never task = .... For an agent whose input_schema (agents.get) has properties, ONE field input whose value is a CEL map literal written as one string, e.g. {\"input\": \"{\\\"title\\\": item.title, \\\"summary\\\": item.summary}\"}; never a nested object, never keys like input.title, no task, and no separate step that builds them."
           }
         },
         "required": [
@@ -1982,8 +1982,8 @@
     },
     {
       "name": "workflows.set_mapping",
-      "description": "Sets where expressions sit: an edge's mapping of fields, or one setting of a node (a mapping's fields, a condition, a text with holes). An empty mapping clears an edge's. Into an agent step: task is the message. For an agent whose input_schema (agents.get) has properties, the mapping on the connection INTO the agent step is ONE field named input whose CEL expression is a map literal of those fields, e.g. input = {\"title\": item.title, \"summary\": item.summary}; never keys like input.title (refused), no task, and no separate step that builds them.",
-      "schema_version": 1,
+      "description": "Sets where expressions sit: an edge's mapping of fields, or one setting of a node (a mapping's fields, a condition, a text with holes). An empty mapping clears an edge's. Into an agent step the mapping sits on the connection into it, never as a setting of the step: its message is the field task, e.g. {\"task\": \"item.title\"} or {\"task\": \"Title: {{item.title}} Link: {{item.link}}\"}, the expression only, never task = .... For an agent whose input_schema (agents.get) has properties, ONE field input whose value is a CEL map literal written as one string, e.g. {\"input\": \"{\\\"title\\\": item.title, \\\"summary\\\": item.summary}\"}; never a nested object, never keys like input.title, no task, and no separate step that builds them.",
+      "schema_version": 2,
       "input_schema": {
         "type": "object",
         "properties": {
@@ -2056,7 +2056,7 @@
                   "minLength": 1,
                   "maxLength": 4096
                 },
-                "description": "Field name -> a CEL expression, or a text with {{ }} holes. Into an agent step: task is the message. For an agent whose input_schema (agents.get) has properties, the mapping on the connection INTO the agent step is ONE field named input whose CEL expression is a map literal of those fields, e.g. input = {\"title\": item.title, \"summary\": item.summary}; never keys like input.title (refused), no task, and no separate step that builds them."
+                "description": "Field name -> a CEL expression, or a text with {{ }} holes. Into an agent step the mapping sits on the connection into it, never as a setting of the step: its message is the field task, e.g. {\"task\": \"item.title\"} or {\"task\": \"Title: {{item.title}} Link: {{item.link}}\"}, the expression only, never task = .... For an agent whose input_schema (agents.get) has properties, ONE field input whose value is a CEL map literal written as one string, e.g. {\"input\": \"{\\\"title\\\": item.title, \\\"summary\\\": item.summary}\"}; never a nested object, never keys like input.title, no task, and no separate step that builds them."
               },
               {
                 "type": "array",

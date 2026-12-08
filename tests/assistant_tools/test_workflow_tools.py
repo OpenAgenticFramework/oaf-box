@@ -1704,3 +1704,105 @@ async def test_an_engine_that_takes_no_settings_is_said_as_none(box: Box) -> Non
         "minimal engine takes (it takes: none). Remove quick_agent.settings.temperature: the "
         "engine takes no settings, so leave settings out." + _QUICK_FIX
     )
+
+
+AGENT = {"slug": "agent.published", "version": 1}
+
+
+def _with_agent_step(box: Box) -> str:
+    """A workflow whose draft sends the items of a ``data.set`` step into an agent step."""
+    return box.api.add_workflow(
+        graph={
+            "nodes": [
+                {"id": "items", "kind": SET, "mode": "per_item", "settings": {}},
+                {
+                    "id": "classify",
+                    "kind": AGENT,
+                    "mode": "per_item",
+                    "settings": {"agent_id": "agt_1"},
+                },
+            ],
+            "edges": [
+                {
+                    "from_node": "items",
+                    "from_port": "main",
+                    "to_node": "classify",
+                    "to_port": "main",
+                }
+            ],
+        }
+    )
+
+
+async def test_an_agent_step_takes_its_message_on_the_connection(box: Box) -> None:
+    wf = _with_agent_step(box)
+    for args in (
+        {"node_id": "classify", "setting": "task", "value": "item.title"},
+        {"node_id": "classify", "value": {"task": "item.title"}},
+        {"node_id": "classify", "setting": "input", "value": {"title": "item.title"}},
+    ):
+        refused = await box.run("workflows.set_mapping", workflow_id=wf, **args)
+        assert refused.error is not None and refused.error.code == "tool.input_invalid", args
+        assert '{"task": "item.title"}' in (refused.error.message or ""), args
+    assert "updateWorkflowDraft" not in box.api.operations()
+
+    edge = {"from_node": "items", "to_node": "classify"}
+    mapped = await box.run(
+        "workflows.set_mapping", workflow_id=wf, edge=edge, value={"task": "item.title"}
+    )
+    assert mapped.error is None
+    assert _sent_graph(box)["edges"][0]["mapping"] == {"fields": {"task": "item.title"}}
+    keyed = await box.run(
+        "workflows.set_mapping",
+        workflow_id=wf,
+        node_id="classify",
+        setting="thread_key",
+        value="{{ item.link }}",
+    )
+    assert keyed.error is None  # the agent step's own expression setting still sets
+
+
+async def test_a_mapping_is_an_expression_not_an_assignment(box: Box) -> None:
+    wf = _with_agent_step(box)
+    edge = {"from_node": "items", "to_node": "classify"}
+    for value in ({"task": "task = item.title"}, {"input": "input = {'title': item.title}"}):
+        refused = await box.run("workflows.set_mapping", workflow_id=wf, edge=edge, value=value)
+        assert refused.error is not None and refused.error.code == "tool.input_invalid", value
+        assert '{"task": "item.title"}' in (refused.error.message or ""), value
+    connected = await box.run(
+        "workflows.connect_nodes",
+        workflow_id=wf,
+        from_node="classify",
+        to_node="items",
+        mapping={"task": "task = item.title"},
+    )
+    assert connected.error is not None and connected.error.code == "tool.input_invalid"
+    assert "updateWorkflowDraft" not in box.api.operations()
+    compared = await box.run(
+        "workflows.set_mapping", workflow_id=wf, edge=edge, value={"task": "item.n == 1"}
+    )
+    assert compared.error is None  # a comparison is an expression, not an assignment
+
+
+def test_the_mapping_descriptions_show_the_argument_itself() -> None:
+    manifest = json.loads((SOURCE / "oaf-extension.json").read_text())
+    tools = {t["name"]: t for t in manifest["tools"]}
+    connect = tools["workflows.connect_nodes"]["input_schema"]["properties"]["mapping"]
+    mapping = tools["workflows.set_mapping"]["input_schema"]["properties"]["value"]["anyOf"][1]
+    for text in (
+        tools["workflows.set_mapping"]["description"],
+        connect["description"],
+        mapping["description"],
+    ):
+        assert '{"task": "item.title"}' in text
+        assert '{"input": "{\\"title\\": item.title' in text  # the map literal is one string
+        assert "input = {" not in text  # not an assignment the model copies as a value
+
+
+async def test_a_holed_text_may_hold_an_equals_sign(box: Box) -> None:
+    wf = _with_agent_step(box)
+    edge = {"from_node": "items", "to_node": "classify"}
+    text = await box.run(
+        "workflows.set_mapping", workflow_id=wf, edge=edge, value={"task": "Score = {{ item.n }}"}
+    )
+    assert text.error is None

@@ -5,7 +5,9 @@
 
 Like ``web.fetch`` it reaches only the agent's allowed hosts, through their credential-free
 routes. A feed that declares a DTD or an entity is refused before parsing, so no entity is ever
-expanded (``tool.output_invalid``).
+expanded (``tool.output_invalid``). A feed host that answers anything but 200 fails the call
+(``platform.unavailable``), naming the host and the status, so the agent cannot take a refused
+feed for an empty one. A refusal by the broker keeps its own code and names the host too.
 """
 
 import xml.etree.ElementTree as ElementTree
@@ -72,9 +74,11 @@ def read(given: dict[str, Any]) -> dict[str, Any]:
     answer = send(free_route(host), "GET", rest, max_bytes=MAX_FEED_BYTES)
     broker = answer.broker_code()
     if broker is not None:
-        raise Failure(broker, f"the broker refused the request (HTTP {answer.status})")
+        raise Failure(broker, f"could not read the feed on {host}: {broker} (HTTP {answer.status})")
     if answer.status != 200:
-        raise Failure("platform.unavailable", f"the feed could not be read (HTTP {answer.status})")
+        raise Failure(
+            "platform.unavailable", f"could not read the feed on {host} (HTTP {answer.status})"
+        )
     if answer.truncated:
         raise Failure("tool.output_invalid", "the feed is larger than the tool reads")
     title, items = parse_feed(answer.body)

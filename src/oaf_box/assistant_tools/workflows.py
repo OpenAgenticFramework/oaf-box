@@ -119,9 +119,10 @@ _ROW = 120
 
 
 async def get(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
-    """The draft as M08 has it now, graph problems included."""
-    answer = await ctx.call("workflows.get", path={"workflow_id": args["workflow_id"]})
-    return {"workflow": _object(answer)}
+    """The draft as M08 has it now, graph problems included, and a note naming each agent step
+    whose agent has unpublished changes the workflow will not run."""
+    workflow = _object(await ctx.call("workflows.get", path={"workflow_id": args["workflow_id"]}))
+    return {"workflow": workflow, **_with_warning(None, await _agents_behind(ctx, workflow))}
 
 
 async def list_node_kinds(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
@@ -770,7 +771,7 @@ def _wait(step: str, tool: str | None, fix: str, agent_id: str | None = None) ->
 
 
 async def runs_that_will_wait(
-    ctx: Ctx, workflow: dict[str, Any]
+    ctx: Ctx, workflow: dict[str, Any], agents: dict[str, dict[str, Any] | None] | None = None
 ) -> tuple[list[str], list[dict[str, str]], list[str]]:
     """The draft's unattended triggers, each step call that will wait for a person on every run
     they start, and the card's line for each (OpenAgenticFramework#788). No unattended trigger:
@@ -783,14 +784,15 @@ async def runs_that_will_wait(
     each agent it uses (``child_agents``); a ``logic.subworkflow`` step's workflow through
     ``workflows.get``. The workflow runs each agent's **published** version, so an agent with
     unpublished changes is taken to wait (its draft is not what runs). Whatever cannot be read --
-    a tool's effect, a sub-workflow, a chain deeper than ``_MAX_DEPTH`` -- is taken to wait."""
+    a tool's effect, a sub-workflow, a chain deeper than ``_MAX_DEPTH`` -- is taken to wait.
+    ``agents`` holds agents this request already read (``None``: refused), so none is read twice."""
     nodes = _nodes(_graph(workflow))
     triggers = sorted(
         {s for s in (as_dict(n.get("kind")).get("slug") for n in nodes) if s in UNATTENDED_TRIGGERS}
     )
     if not triggers:
         return [], [], []
-    found = _Waits(ctx)
+    found = _Waits(ctx, agents)
     seen = {_str(workflow.get("id")) or ""}
     await found.steps(nodes, prefix="", depth=0, seen_workflows=seen)
     return triggers, found.waits, found.lines
@@ -822,7 +824,7 @@ class _Waits:
     Each agent is read once (``_agent_cache``) and its findings are reported for **every** step
     that calls it, so two steps calling one agent both reach the answer and the card."""
 
-    def __init__(self, ctx: Ctx) -> None:
+    def __init__(self, ctx: Ctx, docs: dict[str, dict[str, Any] | None] | None = None) -> None:
         self.ctx = ctx
         self.effects: dict[str, bool | None] = {}
         #: Each agent's findings as a step's own agent (the root of its walk). A result computed
@@ -830,7 +832,7 @@ class _Waits:
         #: lacks what that ancestor lists, and reused as another step's root it would hide it.
         self._agent_cache: dict[str, list[_Finding]] = {}
         #: Each agent as ``agents.get`` answered it (``None``: refused), read once per check.
-        self._docs: dict[str, dict[str, Any] | None] = {}
+        self._docs: dict[str, dict[str, Any] | None] = {} if docs is None else docs
         self.waits: list[dict[str, str]] = []
         self.lines: list[str] = []
 
@@ -1209,31 +1211,70 @@ _AGENT_NOT_PUBLISHED = (
 )
 
 
-async def _refuse_unpublished_agents(ctx: Ctx, workflow: dict[str, Any]) -> None:
-    """Refuse a test before its card when an ``agent.published`` step's agent has no published
-    version (OpenAgenticFramework#733). M08 pins each such step to its agent's published version
-    when the test starts and leaves out a step it cannot pin, so the run then fails
-    ``agent_not_pinned``: on the beta tester every build asked for its first test while the
-    agent's publish was still waiting, and paid one failed run for it. Each agent is read as
-    ``agents.get`` reads it; ``current_version`` is its published version."""
-    graph = workflow.get("graph")
-    nodes = graph.get("nodes") if isinstance(graph, dict) else None
-    for node in nodes if isinstance(nodes, list) else []:
-        if not isinstance(node, dict) or not isinstance(node.get("kind"), dict):
+#: A step whose agent has a draft newer than the version the step runs (an RSS workflow build, 8 Dec
+#: 2026: the classifier's draft returned ``items``, its published version one item, and the test
+#: ran the published one and succeeded with an empty result).
+_AGENT_DRAFT_NEWER = (
+    'step {node} runs version {version} of the agent "{name}", which has unpublished changes this '
+    "workflow will not use until the agent is published (agents.request_publish)"
+)
+
+
+async def _agents_behind(
+    ctx: Ctx,
+    workflow: dict[str, Any],
+    *,
+    test: bool = False,
+    docs: dict[str, dict[str, Any] | None] | None = None,
+) -> str | None:
+    """A warning naming each ``agent.published`` step whose agent has unpublished changes, or
+    ``None``. M08 pins each such step to its agent's **published** version when a test starts or
+    the workflow is published (oaf-api ``m08_workflows/service.py`` ``current_published``), so
+    edits to the agent's draft are not what the workflow runs. It warns and never refuses.
+
+    With ``test``, a test is refused before its card when a step's agent has no published version
+    at all (OpenAgenticFramework#733): M08 leaves out a step it cannot pin, so the run then fails
+    ``agent_not_pinned``. Each agent is read as ``agents.get`` reads it; ``current_version`` is its
+    published version. Without ``test`` an agent that cannot be read is left out of the warning,
+    which is a hint, never a reason to refuse the read or the request. ``docs`` keeps each agent as
+    read (``None``: refused), so the publish check reads it once."""
+    docs = {} if docs is None else docs
+    lines: list[str] = []
+    nodes = _graph(workflow).get("nodes")
+    for node in (as_dict(n) for n in (nodes if isinstance(nodes, list) else [])):
+        if as_dict(node.get("kind")).get("slug") != "agent.published":
             continue
-        if node["kind"].get("slug") != "agent.published":
-            continue
-        settings = node.get("settings")
-        agent_id = settings.get("agent_id") if isinstance(settings, dict) else None
-        if not isinstance(agent_id, str) or not agent_id:
+        agent_id = _str(as_dict(node.get("settings")).get("agent_id"))
+        if agent_id is None:
             continue  # a settings problem, which the draft's problems already name
-        agent = _object(await ctx.call("agents.get", path={"agent_id": agent_id}))
-        if agent.get("current_version") is None:
-            name = agent.get("name") if isinstance(agent.get("name"), str) else agent_id
-            raise Failure(
-                "workflow.reference_not_published",
-                _AGENT_NOT_PUBLISHED.format(node=node.get("id"), name=name, agent=agent_id),
-            )
+        if agent_id not in docs:
+            try:
+                docs[agent_id] = _object(await ctx.call("agents.get", path={"agent_id": agent_id}))
+            except Failure:
+                if test:
+                    raise
+                docs[agent_id] = None
+        agent = docs[agent_id]
+        if agent is None:
+            continue
+        name = _str(agent.get("name")) or agent_id
+        version = agent.get("current_version")
+        if version is None:
+            if test:
+                raise Failure(
+                    "workflow.reference_not_published",
+                    _AGENT_NOT_PUBLISHED.format(node=node.get("id"), name=name, agent=agent_id),
+                )
+            continue
+        if agent.get("unpublished_changes") is True:
+            lines.append(_AGENT_DRAFT_NEWER.format(node=node.get("id"), version=version, name=name))
+    return f"Warning: {'; '.join(lines)}." if lines else None
+
+
+def _with_warning(note: str | None, warning: str | None) -> dict[str, str]:
+    """``note`` for an answer, the warning first so it is read; nothing when both are empty."""
+    joined = " ".join(part for part in (warning, note) if part)
+    return {"note": joined} if joined else {}
 
 
 async def _request(
@@ -1273,8 +1314,10 @@ async def _request(
                 "workflow.graph_invalid",
                 _DRAFT_HAS_PROBLEMS.format(problems=describe_problems(problems)),
             )
-        if operation == "startWorkflowTestRun":
-            await _refuse_unpublished_agents(ctx, workflow)
+        agents: dict[str, dict[str, Any] | None] = {}
+        warning = await _agents_behind(
+            ctx, workflow, test=operation == "startWorkflowTestRun", docs=agents
+        )
         test: dict[str, Any] | None = None
         if operation == "publishWorkflow":
             # OpenAgenticFramework#750: no card until the draft's latest test run has ended and
@@ -1291,7 +1334,7 @@ async def _request(
                 # publish that would be refused; the model tests and fixes instead.
                 raise Failure("workflow.test_not_passed", gate)
             description = f"{subject} at revision {revision}.\n\n{card_line(test)}"
-            triggers, waits, lines = await runs_that_will_wait(ctx, workflow)
+            triggers, waits, lines = await runs_that_will_wait(ctx, workflow, agents)
             fingerprint = waits_fingerprint(workflow_id, revision, waits)
             if waits and args.get("runs_wait_accepted") != fingerprint:
                 # Accepted only with the fingerprint a runs_will_wait answer gave for exactly
@@ -1310,6 +1353,8 @@ async def _request(
                 )
         else:
             description = args.get("reason") or f"{subject} at revision {revision}."
+        if warning is not None:
+            description = f"{description}\n\n{warning}"
         name = workflow.get("name") if isinstance(workflow.get("name"), str) else workflow_id
         if binding is not None and confirmed_body.get("input_source") == "trigger":
             description = (
@@ -1353,7 +1398,7 @@ async def _request(
                 "action_id": _id(created),
                 "revision": revision,
                 "approved_by": who["approved_by"],
-                "note": f"{who['note']} {CALL_AGAIN}{not_started(binding)}",
+                **_with_warning(f"{who['note']} {CALL_AGAIN}{not_started(binding)}", warning),
                 **_test_run(test),
             }
         waiting = {
@@ -1362,8 +1407,7 @@ async def _request(
             "revision": revision,
             **_test_run(test),
         }
-        if binding is not None:
-            waiting["note"] = TEST_NOT_STARTED
+        waiting.update(_with_warning(TEST_NOT_STARTED if binding is not None else None, warning))
         return waiting
 
     action = _object(await ctx.call(f"{tool}.status", path={"action_id": action_id}))

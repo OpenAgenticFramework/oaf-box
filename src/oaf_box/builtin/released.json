@@ -50,7 +50,8 @@
       "0.15.0": "sha256:27845ec5d2b5c8a61d8d9aa144de85e2e500ec6054ab4bc614c3d0c63616c7fa",
       "0.16.0": "sha256:f46199a11b26ca390fe12b05a76bef3b8e7085f9761222ec62f1e5b28f6d3790",
       "0.17.0": "sha256:404d449a7ab508f584e1a64450959c7a3d0011ad3f6b53221efe82ed90861e34",
-      "0.18.0": "sha256:4e04a8e98a768e75319d8de2cbe3f8231f6ba61da6b483e2912d0a86f5fa6012"
+      "0.18.0": "sha256:4e04a8e98a768e75319d8de2cbe3f8231f6ba61da6b483e2912d0a86f5fa6012",
+      "0.19.0": "sha256:2daf017ccf3bd4d07436e8109e3418b641de191c4f31fc15e1b262dfde563328"
     },
     "tools": {
       "agents.add_tool@1": "sha256:c266fe77fb185c0e895a00d03b1294401482ec283ce0f0762bebb0269d0a63de",
@@ -96,6 +97,7 @@
       "workflows.create@1": "sha256:223c46fc797718190ab5857b52deb6ea58b8aab081ff36e8117da87fa70861e1",
       "workflows.disconnect@1": "sha256:9240aee4f85f1fca31d3e468b5aff115ac83161d8ef2b191050c60df48f47796",
       "workflows.get@1": "sha256:b5eae2e1618e0563c086958c3abe2a0542c6b3520c7da58b0a6a459f4bdfae6a",
+      "workflows.get@2": "sha256:e46d474bc555d2faa09812c44521393cdc7d35f3085c123192eeadcda31c8f01",
       "workflows.lock@1": "sha256:31c291e30869dde62bfc9e98d17fa4407241863402440179da6ae07142de6eab",
       "workflows.remove_node@1": "sha256:dd0abb6cf2a3776b80fa08d83905889aa6018883ce20eb254dc00df7793037d6",
       "workflows.request_publish@1": "sha256:265ec2d18f46bfceef007e226eb7c41e9765253c052d2ae18cd2dceefc4a05d3",

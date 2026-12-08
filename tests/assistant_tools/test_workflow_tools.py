@@ -208,7 +208,9 @@ async def test_a_workflow_tool_reaches_only_its_own_steps() -> None:
     assert not _owns("workflows.request_test_run", "workflows.request_publish.confirmed")
     assert not _owns("node_kinds.list", "workflows.get")
     assert not _owns("node_kinds.list", RECORD_STEP)
-    assert not _owns("workflows.get", "agents.get")
+    assert _owns("workflows.get", "agents.get")  # to say a step's agent has unpublished changes
+    assert not _owns("workflows.get", "agents.update_draft")
+    assert not _owns("workflows.get", "tools.describe")
     assert not _owns("agents.update_draft", "workflows.get")
     box = Box()
     wf = box.api.add_workflow()

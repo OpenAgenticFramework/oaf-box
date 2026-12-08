@@ -1,6 +1,6 @@
 {
   "name": "oaf/assistant",
-  "version": "0.21.1",
+  "version": "0.21.2",
   "manifest_schema_version": 1,
   "min_platform_version": "0.1.0",
   "runtime": "python",
@@ -1071,7 +1071,7 @@
     {
       "name": "agents.request_test_run",
       "description": "Asks a person to approve a test run of the agent's draft. No test run exists until you call again with the action id once it is approved: that call starts the run and answers done with its run_id. Read the result with runs.get, with that run_id and wait_s 60. When you call again, leave input out to run the approved input. An answer of approved means it was approved automatically when asked, with nobody asked: call again with the action id at once, and never tell the person it waits for them.",
-      "schema_version": 2,
+      "schema_version": 3,
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1084,11 +1084,6 @@
           },
           "input": {
             "type": "object"
-          },
-          "thread_key": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
           },
           "reason": {
             "type": "string",

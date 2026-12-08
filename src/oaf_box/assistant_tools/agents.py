@@ -412,7 +412,7 @@ STALE_PUBLISH = (
 )
 
 
-#: The line of a test run's pending action that binds its input and thread key.
+#: The line of a test run's pending action that binds its input.
 BINDING_PREFIX = "Request digest: sha256:"
 _BINDING = re.compile(r"^Request digest: sha256:([0-9a-f]{64})$", re.MULTILINE)
 _SHOWN_INPUT_CHARS = 1500
@@ -424,7 +424,8 @@ NO_TEST_INPUT = (
 
 
 def request_digest(body: dict[str, Any]) -> str:
-    """SHA-256 of a test run's ``input`` and ``thread_key`` as canonical JSON."""
+    """SHA-256 of a test run's ``input`` as canonical JSON. ``thread_key`` stays in the digested
+    form as ``null``, so an input's digest is what it was before the tool stopped taking one."""
     canonical = json.dumps(
         {"input": body.get("input"), "thread_key": body.get("thread_key")},
         sort_keys=True,
@@ -435,18 +436,20 @@ def request_digest(body: dict[str, Any]) -> str:
 
 
 async def request_test_run(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
-    """A test-run approval binds its input and thread key: the pending action shows the input
-    and carries their digest, and the confirmed call is made only with input and thread key whose
-    digest is that one. ``ConfirmedCall`` admits no extra field (the kernel type forbids one), so
-    the digest travels in the action's description, which only its creating run and a person
-    write.
+    """A test-run approval binds its input: the pending action shows the input and carries its
+    digest, and the confirmed call is made only with input whose digest is that one.
+    ``ConfirmedCall`` admits no extra field (the kernel type forbids one), so the digest travels in
+    the action's description, which only its creating run and a person write.
 
     A new request names its input: without one the test run got none, and the agent's model
-    made up what to work on."""
+    made up what to work on.
+
+    No ``thread_key``: the platform refuses one on an assistant's test run (a test run is one turn
+    on a snapshot and opens no thread). Measured on 8 Dec 2026: the tool offered it, the model sent
+    it, the approval bound it, and every confirmed call was refused ``request.validation``."""
     if "action_id" not in args and "input" not in args:
         raise Failure("tool.input_invalid", NO_TEST_INPUT)
     body = {"input": args.get("input", {})}
-    body.update(pick(args, "thread_key"))
     return await _request(
         ctx,
         "agents.request_test_run",
@@ -585,9 +588,9 @@ async def _request(
     if binding is not None:
         text = action.get("description")
         bound = _BINDING.findall(text) if isinstance(text, str) else []
-        if "input" not in args and "thread_key" not in args:
+        if "input" not in args:
             # Called again with the action id alone: the test the person approved is run.
-            approved = approved_body(text, ("input", "thread_key"), request_digest)
+            approved = approved_body(text, ("input",), request_digest)
             if approved is not None:
                 confirmed_body, binding = approved, request_digest(approved)
         if bound != [binding]:

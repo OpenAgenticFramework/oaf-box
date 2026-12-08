@@ -652,33 +652,23 @@ async def test_a_record_that_times_out_leaves_the_change_done_and_its_record_unk
     assert box.api.agents[agent]["prompt"] == "p"
 
 
-async def test_a_test_run_approval_binds_its_input_and_thread_key(box: Box) -> None:
+async def test_a_test_run_approval_binds_its_input(box: Box) -> None:
     agent = box.api.add_agent()
-    asked = await box.run(
-        "agents.request_test_run", agent_id=agent, input={"q": 1}, thread_key="thr_a"
-    )
+    asked = await box.run("agents.request_test_run", agent_id=agent, input={"q": 1})
     action_id = asked.output["action_id"]
     description = box.api.actions[action_id]["description"]
-    digest = agents.request_digest({"input": {"q": 1}, "thread_key": "thr_a"})
+    digest = agents.request_digest({"input": {"q": 1}})
     assert description.endswith(f"{agents.BINDING_PREFIX}{digest}")
     assert '"q": 1' in description  # the person sees the input they approve
     box.api.answer(action_id, "approve")
-    for other in (
-        {"input": {"q": 2}, "thread_key": "thr_a"},
-        {"input": {"q": 1}},
-        {"input": {"q": 1}, "thread_key": "thr_b"},
-    ):
+    for other in ({"input": {"q": 2}}, {"input": {}}):
         changed = await box.run(
             "agents.request_test_run", agent_id=agent, action_id=action_id, **other
         )
         assert changed.error is not None and changed.error.code == "tool.input_invalid"
     assert "startAgentTestRun" not in box.api.operations()
     done = await box.run(
-        "agents.request_test_run",
-        agent_id=agent,
-        action_id=action_id,
-        input={"q": 1},
-        thread_key="thr_a",
+        "agents.request_test_run", agent_id=agent, action_id=action_id, input={"q": 1}
     )
     assert done.output["status"] == "done" and len(box.api.test_runs) == 1
 

@@ -47,7 +47,6 @@ async def test_an_agent_test_confirmed_with_the_action_id_alone_runs_the_approve
         "agents.request_test_run",
         agent_id=agent,
         input={"url": "https://a.example"},
-        thread_key="t1",
     )
     action_id = asked.output["action_id"]
     box.api.answer(action_id, "approve")
@@ -55,7 +54,6 @@ async def test_an_agent_test_confirmed_with_the_action_id_alone_runs_the_approve
     assert done.error is None, done.error
     assert _start(box, "startAgentTestRun") == {
         "input": {"url": "https://a.example"},
-        "thread_key": "t1",
         "approved_action_id": action_id,
     }
     run_id = box.api.test_runs[0]
@@ -196,7 +194,7 @@ async def test_a_wait_naming_both_an_agent_and_a_workflow_is_refused(
 
 def test_the_request_tools_say_where_the_run_id_comes_from() -> None:
     found = {d.tool_id: d for d in _descriptors()}
-    assert found["agents.request_test_run"].schema_version == 2
+    assert found["agents.request_test_run"].schema_version >= 2
     assert found["workflows.request_test_run"].schema_version >= 3
     for tool in ("agents.request_test_run", "workflows.request_test_run"):
         descriptor = found[tool]

@@ -55,7 +55,8 @@
       "0.19.0": "sha256:2daf017ccf3bd4d07436e8109e3418b641de191c4f31fc15e1b262dfde563328",
       "0.20.0": "sha256:1c921cb8cffaf6187a3230572608937366e1d66cd699be925751c960d35c6908",
       "0.21.0": "sha256:26bc8b62589cf1703ae8265a1347a89ee682fd6b888af86e65054ee98de294a8",
-      "0.21.1": "sha256:5bd33af7862cc5c0095fb93d681303279937c49b63f0a523f0ebd58b44d278ad"
+      "0.21.1": "sha256:5bd33af7862cc5c0095fb93d681303279937c49b63f0a523f0ebd58b44d278ad",
+      "0.21.2": "sha256:dd883fa59d968a173b4e64bab5b4baf677a436c2e4d8885189f940d1283943a1"
     },
     "tools": {
       "agents.add_tool@1": "sha256:c266fe77fb185c0e895a00d03b1294401482ec283ce0f0762bebb0269d0a63de",
@@ -70,6 +71,7 @@
       "agents.request_publish@2": "sha256:f25e06bbdb798c27735188c0a6d63eba8cea3d751667a231b435a12f7e830b6c",
       "agents.request_test_run@1": "sha256:f85e1b9e371a68cb0e1b2c353b539817d42b1cdb80f9a294f1939a1d3ae7a3bf",
       "agents.request_test_run@2": "sha256:5425a27b3fe79cf76485bad144de25d5a21db95435e12079e658ddb6b43347c5",
+      "agents.request_test_run@3": "sha256:4d34d27e1ad6dd0610bb3bf014bb99c6e53e0ccacd178502cbb5af745d20d505",
       "agents.update_draft@1": "sha256:cfa8b5e75b28ac7c380b2fd86d30c2c8e1c27f4c3de5eb28bf6b867ac860a6e9",
       "agents.update_draft@2": "sha256:092cd4c8c4f5560f0529ed3f8572299b6e2b1d057fb63daa4f62001872cfb18d",
       "agents.update_draft@3": "sha256:38d62290f6fcb2f1f8de1f74bd38e1aa01ba406fe64a3981c6a1f05fe8fc88d5",

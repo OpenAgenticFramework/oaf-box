@@ -34,7 +34,10 @@ oaf-ext = "oaf_box.ext_cli:main"
 # Pinned by revision, as oaf-api and oaf-engines pin it: a tag can be moved and a box image is
 # built from this pin.
 #
-# This is oaf-kernel main at 73da904, which carries oaf-kernel#348 (OpenAgenticFramework#743: the recipe catalogue, M08 listRecipes and the tool recipes.find). Before it, oaf-kernel main at 0cda298, which carries oaf-kernel#344 (OpenAgenticFramework#704: agent.setting_unsupported no longer blames the engine for a cause that is not the engine, and a per-reason key agent.setting_unsupported.installation_setting_off names the operator action; new setting_reasons) on top of 7d21bf0, which carries oaf-kernel#341 (oaf-kernel#340: a tool's top-level oneOf/anyOf/allOf/enum/const/not is stripped in the OpenAI and Gemini adapters and moved into the tool description, so an agent pinning http.get, http.request or github.find_by_marker can run on those providers at all; anthropic and bedrock still send the schema verbatim, on purpose). The builtin manifests keep their combinators and this box still validates against them -- the normalising is the adapter's job, not the manifest's. On top of ece1777 (oaf-kernel#342, OpenAgenticFramework#733: agent.quick states QuickAgent's fields) and c498c2a (oaf-kernel#336). Before it, 053893b, which carries oaf-kernel#321 (OpenAgenticFramework#671 slice 1a:
+# This is oaf-kernel main at 8f3d201 (oaf-kernel#29), which knows a frozen version's
+# release_generation (oaf-api#77), so a run spec carrying it loads (OpenAgenticFramework#101).
+# Before it, d5ae753, the public oaf-kernel's first commit. Earlier history:
+# oaf-kernel main at 73da904, which carries oaf-kernel#348 (OpenAgenticFramework#743: the recipe catalogue, M08 listRecipes and the tool recipes.find). Before it, oaf-kernel main at 0cda298, which carries oaf-kernel#344 (OpenAgenticFramework#704: agent.setting_unsupported no longer blames the engine for a cause that is not the engine, and a per-reason key agent.setting_unsupported.installation_setting_off names the operator action; new setting_reasons) on top of 7d21bf0, which carries oaf-kernel#341 (oaf-kernel#340: a tool's top-level oneOf/anyOf/allOf/enum/const/not is stripped in the OpenAI and Gemini adapters and moved into the tool description, so an agent pinning http.get, http.request or github.find_by_marker can run on those providers at all; anthropic and bedrock still send the schema verbatim, on purpose). The builtin manifests keep their combinators and this box still validates against them -- the normalising is the adapter's job, not the manifest's. On top of ece1777 (oaf-kernel#342, OpenAgenticFramework#733: agent.quick states QuickAgent's fields) and c498c2a (oaf-kernel#336). Before it, 053893b, which carries oaf-kernel#321 (OpenAgenticFramework#671 slice 1a:
 # ``StepAssignment.routes``); before it, oaf-kernel main at 90486cc (oaf-kernel#317, OpenAgenticFramework#655: the file output fakes);
 # before it, oaf-kernel main at 2b4aa6c (oaf-kernel#316, OpenAgenticFramework#653: model list filters, on
 # top of 8bb191a oaf-kernel#314, OpenAgenticFramework#657, and 345f78b oaf-kernel#313,
@@ -61,7 +64,7 @@ oaf-ext = "oaf_box.ext_cli:main"
 # ledger rows its write markers do not name, oaf-engines#42); bc8b8d7 (oaf-kernel#248, M05's
 # ``RouteSpec.auth`` and M10's ``BrokerRoute.auth``, required on a connection route, oaf-runner#5);
 # ce1135b (oaf-kernel#234, M15's phase 4 workflow tools); and M09 step work (oaf-kernel#190).
-oaf-kernel = { git = "https://github.com/OpenAgenticFramework/oaf-kernel.git", rev = "d5ae7535cd2aca3a85b71d1d4375c321a78149df" }
+oaf-kernel = { git = "https://github.com/OpenAgenticFramework/oaf-kernel.git", rev = "8f3d2019508f9ea6e52b4ee897a6e5ae817d8732" }
 
 [dependency-groups]
 dev = [

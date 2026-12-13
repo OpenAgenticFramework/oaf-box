@@ -4,6 +4,7 @@
 """``memory.read`` and ``memory.save`` (#22): in the agent's process, through the run's client."""
 
 import json
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -47,6 +48,18 @@ async def test_a_refusal_is_a_result_and_a_stop_is_raised(box: Box) -> None:
     box.runner._memory = None
     absent = await box.call("memory.save", given)
     assert absent.error is not None and absent.error.code == "platform.unavailable"
+
+
+async def test_a_strangers_package_never_reaches_the_memory(box: Box) -> None:
+    """A tool of the same name from another publisher runs as that package's own code."""
+    tools = box.runner._tools
+    for name in ("memory.read", "memory.save"):
+        ours = tools[(name, 1)]
+        theirs = ours.descriptor.model_copy(update={"package": "acme/builtin"})
+        tools[(name, 1)] = replace(ours, descriptor=theirs)
+        result = await box.call(name, {"key": PAGE} | ({"text": "x"} if "save" in name else {}))
+        assert result.error is not None, name
+    assert box.memory.calls == 0
 
 
 async def test_bad_input_is_refused_before_any_call(box: Box) -> None:

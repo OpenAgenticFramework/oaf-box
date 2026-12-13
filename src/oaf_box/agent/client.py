@@ -685,6 +685,22 @@ class BoxClient:
             raise Unreachable(0, type(failure).__name__) from None
         return b"".join(chunks)
 
+    # ------------------------------------------------------------------ memory between runs
+
+    async def read_memory(self, key: str) -> dict[str, Any]:
+        """``readMemory``: what this run's workflow or agent keeps under ``key``."""
+        answer = await self._api("GET", "/v1/memory", params={"key": key})
+        if not isinstance(answer, dict):
+            raise Unreachable(200, "readMemory answered no entry")
+        return answer
+
+    async def save_memory(self, key: str, text: str) -> dict[str, Any]:
+        """``saveMemory``: keep ``text`` under ``key`` in place of what was there."""
+        answer = await self._api("PUT", "/v1/memory", body={"key": key, "text": text})
+        if not isinstance(answer, dict):
+            raise Unreachable(200, "saveMemory answered no entry")
+        return answer
+
     # ------------------------------------------------------------------ step work (workflow box)
 
     async def get_step_work(self, idempotency_key: str) -> StepAssignment | None:

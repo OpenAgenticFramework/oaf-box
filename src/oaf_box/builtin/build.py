@@ -121,6 +121,8 @@ MODULES = (
     "github",
     "files",
     "memory",
+    "serpapi",
+    "yt2txt",
 )
 #: Each tool's entry point, ``<module>:<function>`` under ``oaf_builtin``.
 ENTRY_POINTS: Mapping[str, str] = {
@@ -146,6 +148,9 @@ ENTRY_POINTS: Mapping[str, str] = {
     "files.save_artifact": "files:save_artifact",
     "memory.read": "memory:read",
     "memory.save": "memory:save",
+    "serpapi.search": "serpapi:search",
+    "yt2txt.transcribe": "yt2txt:transcribe",
+    "yt2txt.get_transcript": "yt2txt:get_transcript",
 }
 
 

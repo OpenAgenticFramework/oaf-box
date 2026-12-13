@@ -1,6 +1,6 @@
 {
   "name": "oaf/builtin",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "manifest_schema_version": 1,
   "min_platform_version": "0.1.0",
   "runtime": "python",
@@ -1615,6 +1615,260 @@
         "additionalProperties": false
       },
       "effect": "read"
+    },
+    {
+      "name": "serpapi.search",
+      "description": "Searches Google through the connected SerpApi account and returns the title, link, text and date of each result. Use it to find pages when no address is known.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048,
+            "description": "What to search for, as typed in Google."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "web",
+              "news"
+            ],
+            "description": "web (the default) or news."
+          },
+          "country": {
+            "type": "string",
+            "pattern": "^[a-z]{2}$",
+            "description": "Two-letter country to search from, such as us or cl."
+          },
+          "language": {
+            "type": "string",
+            "pattern": "^[a-z]{2}(-[a-z]{2,3})?$",
+            "description": "Language of the results, such as en or es."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Page of results, ten on each. The first by default."
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "link": {
+                  "type": "string"
+                },
+                "snippet": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "title",
+                "link",
+                "snippet",
+                "source",
+                "date"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Searches people also make."
+          }
+        },
+        "required": [
+          "results",
+          "related"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "connection_kind": "serpapi"
+    },
+    {
+      "name": "yt2txt.transcribe",
+      "description": "Gets the words said in a YouTube video through the connected yt2txt account. Waits for a short video; for a long one it answers processing and a job_id to read later with yt2txt.get_transcript. A video that was already transcribed is not charged again.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048,
+            "description": "The link to one YouTube video."
+          },
+          "language": {
+            "type": "string",
+            "pattern": "^[a-z]{2}$",
+            "description": "Language spoken in the video, such as en or es. Found by itself when left out."
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "processing"
+            ],
+            "description": "processing: not ready yet, ask yt2txt.get_transcript with the job_id."
+          },
+          "title": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "duration_seconds": {
+            "type": "number"
+          },
+          "language": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "description": "The words said in the video, empty while processing."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Whether there is more text after this part."
+          },
+          "next_offset": {
+            "type": "integer",
+            "description": "The offset of the next part for yt2txt.get_transcript, or 0 when there is none."
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "title",
+          "channel",
+          "duration_seconds",
+          "language",
+          "text",
+          "truncated",
+          "next_offset"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "connection_kind": "yt2txt"
+    },
+    {
+      "name": "yt2txt.get_transcript",
+      "description": "Reads a transcript yt2txt.transcribe started, or the next part of a long one.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9-]+$",
+            "description": "The job_id yt2txt.transcribe answered."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000,
+            "description": "Where to start reading, the next_offset of the part before. 0 by default."
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "processing"
+            ],
+            "description": "processing: not ready yet, ask yt2txt.get_transcript with the job_id."
+          },
+          "title": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "duration_seconds": {
+            "type": "number"
+          },
+          "language": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "description": "The words said in the video, empty while processing."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Whether there is more text after this part."
+          },
+          "next_offset": {
+            "type": "integer",
+            "description": "The offset of the next part for yt2txt.get_transcript, or 0 when there is none."
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "title",
+          "channel",
+          "duration_seconds",
+          "language",
+          "text",
+          "truncated",
+          "next_offset"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "connection_kind": "yt2txt"
     }
   ]
 }

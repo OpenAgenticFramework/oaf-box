@@ -22,6 +22,8 @@ GMAIL = "conn_gmail.gmail_api"
 CALENDAR = "conn_cal.calendar_api"
 GITHUB = "conn_gh.github_api"
 HTTP = "conn_http.http"
+SERPAPI = "conn_serp.serpapi"
+YT2TXT = "conn_yt.yt2txt"
 #: The email connection and its two broker mail routes (OpenAgenticFramework#668).
 MAIL_CONNECTION = "con_" + "ab" * 16
 MAIL_READ = f"{MAIL_CONNECTION}.mail_read"
@@ -48,6 +50,8 @@ TOOL_ROUTES: dict[str, list[str]] = {
         )
     },
     **{t: [MAIL_READ, MAIL_SEND] for t in ("email.read", "email.send", "email.find_sent")},
+    "serpapi.search": [SERPAPI],
+    **{t: [YT2TXT] for t in ("yt2txt.transcribe", "yt2txt.get_transcript")},
     "http.get": [SITE, HTTP],
     "http.request": [SITE, HTTP],
     "web.fetch": [SITE, FEEDS, HTTP],
@@ -202,6 +206,55 @@ PAGE = """<!doctype html><html><head><title>Example Domain</title>
 <style>body { color: red }</style><script>var planted = "script text";</script></head>
 <body><h1>Example Domain</h1><p>This domain is for use in examples.</p></body></html>"""
 
+#: A search's answer, cut to the fields that matter and a few of the many that do not.
+SERPAPI_ANSWERS = [
+    Answer(
+        "GET",
+        "/search.json",
+        query={"engine": "google", "q": "dog food delivery chile", "gl": "cl", "hl": "es"},
+        body={
+            "search_metadata": {"status": "Success", "json_endpoint": "https://serpapi.com/x.json"},
+            "organic_results": [
+                {
+                    "position": 1,
+                    "title": "RedPet Chile",
+                    "link": "https://redpet.example/",
+                    "redirect_link": "https://www.google.com/url?q=https://redpet.example/",
+                    "displayed_link": "https://redpet.example",
+                    "snippet": "Alimento para perros con despacho.",
+                    "snippet_highlighted_words": ["perros"],
+                    "source": "RedPet",
+                },
+                {"position": 2, "title": "No link"},
+            ],
+            "related_searches": [{"query": "Pet delivery Chile", "link": "https://g.example"}],
+        },
+    )
+]
+YT_JOB = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+YT_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+
+def yt_job(status: str = "completed", **more: Any) -> dict[str, Any]:
+    done = status == "completed"
+    words = {"text": "We are no strangers.", "raw_text": "we are", "language": "en"}
+    return {
+        "job_id": YT_JOB,
+        "youtube_url": YT_URL,
+        "status": status,
+        "duration_seconds": 212.0 if done else None,
+        "video": {"id": "dQw4w9WgXcQ", "title": "A video", "channel": None} if done else None,
+        "transcription": words if done else None,
+        "error_code": None,
+        **more,
+    }
+
+
+YT2TXT_ANSWERS = [
+    Answer("GET", "/v1/jobs", query={"limit": "100"}, body={"jobs": [], "total": 0}),
+    Answer("POST", "/v1/transcribe", status=202, body={"job_id": YT_JOB, "status": "processing"}),
+    Answer("GET", f"/v1/jobs/{YT_JOB}", body=yt_job()),
+]
 HTTP_ANSWERS = {
     SITE: [
         Answer("GET", "/status", body={"ok": True}, headers={"ETag": '"v1"'}),
@@ -235,6 +288,8 @@ def all_answers() -> dict[str, list[Answer]]:
         GMAIL: list(GMAIL_ANSWERS),
         CALENDAR: list(CALENDAR_ANSWERS),
         GITHUB: list(GITHUB_ANSWERS),
+        SERPAPI: list(SERPAPI_ANSWERS),
+        YT2TXT: list(YT2TXT_ANSWERS),
         SITE: list(HTTP_ANSWERS[SITE]),
         HTTP: list(HTTP_ANSWERS[HTTP]),
         FEEDS: list(FEED_ANSWERS),

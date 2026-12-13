@@ -63,6 +63,10 @@ workspace file with the run's own credential, which never reaches a child proces
 ``artifacts`` store it was given (the box agent's ``BoxClient.save_file``). Without one it answers
 ``platform.unavailable``.
 
+**``memory.read`` and ``memory.save`` run in this process** for the same reason (#22), through the
+``memory`` store (``BoxClient``). What ``memory.read`` answers is always ``untrusted``: it is
+usually text of a page or a mail that an earlier run kept, and keeping it does not make it ours.
+
 The library decides no approval and writes no ledger row (M05 section 2); ``Ledger`` is a client
 for its callers.
 """
@@ -125,10 +129,13 @@ __all__ = [
     "IDEMPOTENCY_ARGUMENT",
     "MAX_ANSWER_BYTES",
     "MAX_ARTIFACT_BYTES",
+    "READ_MEMORY",
     "SAVE_ARTIFACT",
+    "SAVE_MEMORY",
     "VENV_ROOT",
     "ArtifactStore",
     "BoxToolRunner",
+    "MemoryStore",
 ]
 
 #: Where package venvs are built (or found, when the runner mounts its cache there).
@@ -142,6 +149,9 @@ MAX_ANSWER_BYTES = 8 * 1024 * 1024
 
 #: The platform package's tool that runs in this process (``ArtifactStore``).
 SAVE_ARTIFACT = "files.save_artifact"
+#: The platform package's tools that use the run's memory, in this process (``MemoryStore``).
+READ_MEMORY = "memory.read"
+SAVE_MEMORY = "memory.save"
 #: The largest workspace file ``files.save_artifact`` uploads.
 MAX_ARTIFACT_BYTES = 16 * 1024 * 1024
 #: The most text ``files.save_artifact@2`` stores from its ``content`` (UTF-8 bytes,
@@ -170,6 +180,14 @@ class ArtifactStore(Protocol):
     async def save_file(self, name: str, content_type: str, data: bytes) -> str: ...
 
 
+class MemoryStore(Protocol):
+    """What the run's own workflow or agent keeps between runs: the box agent's ``BoxClient``."""
+
+    async def read_memory(self, key: str) -> dict[str, Any]: ...
+
+    async def save_memory(self, key: str, text: str) -> dict[str, Any]: ...
+
+
 @dataclass(frozen=True)
 class _PackageTool:
     descriptor: ToolDescriptor
@@ -187,7 +205,8 @@ class BoxToolRunner:
     operations (``source == "openapi"``), each sent on its import's route only
     (``oaf_box.openapi_client``). ``packages_dir``, ``venv_root`` and ``box`` are the mounts,
     the venv directory and the image's platform. ``artifacts`` and ``workspace`` are what
-    ``files.save_artifact`` uploads with and from. ``broker_access`` gives each package-tool call
+    ``files.save_artifact`` uploads with and from, and ``memory`` what the memory tools use.
+    ``broker_access`` gives each package-tool call
     its lease (``oaf_box.broker_access``); it is required whenever ``broker_token`` is given, so no
     caller gets the broker token into a child by leaving it out.
     """
@@ -210,6 +229,7 @@ class BoxToolRunner:
         assistant: AssistantToolExecutor | None = None,
         artifacts: ArtifactStore | None = None,
         workspace: str | Path = CHECKOUT_PATH,
+        memory: MemoryStore | None = None,
     ) -> None:
         if broker_token is not None and broker_access is None:
             raise ValueError(
@@ -218,6 +238,7 @@ class BoxToolRunner:
         self._builtins = builtins
         self._broker_access = broker_access
         self._artifacts = artifacts
+        self._memory = memory
         self._workspace = workspace
         self._assistant = assistant
         self._routes = dict(routes or {})
@@ -333,6 +354,10 @@ class BoxToolRunner:
             return self._scrubbed(await self._execute_builtin(call))
         if call.tool_id == SAVE_ARTIFACT and _platform_package(package_tool.descriptor):
             return self._scrubbed(await self._save_artifact(package_tool, call))
+        if call.tool_id in (READ_MEMORY, SAVE_MEMORY) and _platform_package(
+            package_tool.descriptor
+        ):
+            return self._scrubbed(await self._use_memory(package_tool, call))
         started = time.monotonic()
         untrusted = self._untrusted(package_tool)
         try:
@@ -407,6 +432,40 @@ class BoxToolRunner:
             error = ToolError(code=refused_as, message=failure.message)
             return ToolResult(error=error, untrusted=False, duration_ms=_ms(started))
         return ToolResult(output=output, untrusted=False, duration_ms=_ms(started))
+
+    async def _use_memory(self, tool: _PackageTool, call: ToolCall) -> ToolResult:
+        """``memory.read`` and ``memory.save`` in this process. A stop answer is raised (repo rule
+        10); every other failure is a result."""
+        started = time.monotonic()
+        reads = call.tool_id == READ_MEMORY
+        try:
+            _check(tool.descriptor.input_schema, call.input, "tool.input_invalid")
+            if self._memory is None:
+                raise _Failure("platform.unavailable", "this box cannot reach the run's memory")
+            key = str(call.input["key"])
+            try:
+                if reads:
+                    output = await self._memory.read_memory(key)
+                else:
+                    output = await self._memory.save_memory(key, str(call.input["text"]))
+            except BoxStop:
+                raise
+            except Refused as refused:
+                full = (refused.details or {}).get("reason") == "memory_full"
+                said = "this workflow or agent already keeps the most keys it may"
+                raise _Failure(
+                    refused.code, said if full else "the platform refused the call"
+                ) from None
+            except Unreachable:
+                raise _Failure("platform.unavailable", "the memory could not be reached") from None
+            output = {**output, "saved_at": output.get("saved_at") or ""}
+            _check(tool.descriptor.output_schema, output, "tool.output_invalid")
+        except _Failure as failure:
+            # As for ``files.save_artifact``: a refusal is a known outcome.
+            refused_as = "platform.internal" if failure.code == OUTCOME_UNKNOWN else failure.code
+            error = ToolError(code=refused_as, message=failure.message)
+            return ToolResult(error=error, untrusted=reads, duration_ms=_ms(started))
+        return ToolResult(output=output, untrusted=reads, duration_ms=_ms(started))
 
     async def _execute_builtin(self, call: ToolCall) -> ToolResult:
         if self._builtins is not None and call.tool_id in BUILTIN_TOOL_IDS:

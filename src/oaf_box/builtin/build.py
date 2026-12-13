@@ -120,6 +120,7 @@ MODULES = (
     "calendar",
     "github",
     "files",
+    "memory",
 )
 #: Each tool's entry point, ``<module>:<function>`` under ``oaf_builtin``.
 ENTRY_POINTS: Mapping[str, str] = {
@@ -143,6 +144,8 @@ ENTRY_POINTS: Mapping[str, str] = {
     "github.comment": "github:comment",
     "github.find_by_marker": "github:find_by_marker",
     "files.save_artifact": "files:save_artifact",
+    "memory.read": "memory:read",
+    "memory.save": "memory:save",
 }
 
 

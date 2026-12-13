@@ -72,6 +72,35 @@ class FakeArtifacts:
 
 
 @dataclass
+class FakeMemory:
+    """The box agent's ``read_memory`` and ``save_memory``: what is kept, by key."""
+
+    kept: dict[str, str] = field(default_factory=dict)
+    calls: int = 0
+    refusal: Exception | None = None
+
+    async def read_memory(self, key: str) -> dict[str, Any]:
+        self._called()
+        found = key in self.kept
+        return {
+            "key": key,
+            "found": found,
+            "text": self.kept.get(key, ""),
+            "saved_at": "2026-12-12T09:00:00Z" if found else None,
+        }
+
+    async def save_memory(self, key: str, text: str) -> dict[str, Any]:
+        self._called()
+        self.kept[key] = text
+        return {"key": key, "saved_at": "2026-12-12T09:00:00Z"}
+
+    def _called(self) -> None:
+        self.calls += 1
+        if self.refusal is not None:
+            raise self.refusal
+
+
+@dataclass
 class Mail:
     """The real IMAP and SMTP servers, and the broker's side of the mail routes, which alone holds
     the password (``tests.builtin.mail_broker``)."""
@@ -128,6 +157,7 @@ class Box:
     broker: FakeBroker
     mail: Mail
     artifacts: FakeArtifacts
+    memory: FakeMemory
 
     async def call(self, tool_id: str, given: dict[str, Any], key: str | None = None) -> ToolResult:
         """A call of the schema version the package declares for ``tool_id`` (``http.request``
@@ -173,7 +203,7 @@ def make_box(
         workspace = tmp_path / "workspace"
         workspace.mkdir(exist_ok=True)
         (workspace / ARTIFACT_PATH).write_bytes(ARTIFACT_BODY)
-        artifacts = FakeArtifacts()
+        artifacts, memory = FakeArtifacts(), FakeMemory()
         runner = LabRunner(
             routes={name: broker.base(name) for name in names},
             tool_routes=tool_routes,
@@ -183,6 +213,7 @@ def make_box(
             venv_root=tmp_path / f"venvs-{len(list(tmp_path.glob('venvs-*')))}",
             artifacts=artifacts,
             workspace=workspace,
+            memory=memory,
         )
         for route, template in (
             (upstream.MAIL_READ, "mail_read"),
@@ -190,7 +221,7 @@ def make_box(
         ):
             broker.mail[route] = (template, mailbox.routes)
         await runner.prepare_box([mount], trust)
-        return Box(runner, broker, mailbox, artifacts)
+        return Box(runner, broker, mailbox, artifacts, memory)
 
     return make
 

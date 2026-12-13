@@ -1,6 +1,6 @@
 {
   "name": "oaf/builtin",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "manifest_schema_version": 1,
   "min_platform_version": "0.1.0",
   "runtime": "python",
@@ -1521,6 +1521,96 @@
           "name",
           "content_type",
           "size"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "memory.read",
+      "description": "Reads what an earlier run of this same workflow or agent saved with memory.save, so a run can tell what is new or has changed. Answers found false when nothing is kept under the key.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The name the text is kept under, such as a page's address. The same name finds it again in a later run."
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "found": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string",
+            "description": "The saved text, or an empty text when nothing is kept."
+          },
+          "saved_at": {
+            "type": "string",
+            "description": "When it was saved, or an empty text when nothing is kept."
+          }
+        },
+        "required": [
+          "key",
+          "found",
+          "text",
+          "saved_at"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "memory.save",
+      "description": "Keeps a text under a key for the next runs of this same workflow or agent, in place of what was kept there. At most 100,000 characters a key and 200 keys. Do not save passwords or keys.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The name the text is kept under, such as a page's address. The same name finds it again in a later run."
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 100000,
+            "description": "The text to keep."
+          }
+        },
+        "required": [
+          "key",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "saved_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "saved_at"
         ],
         "additionalProperties": false
       },

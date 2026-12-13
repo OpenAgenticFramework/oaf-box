@@ -53,6 +53,7 @@ def box_tool_runner(client: BoxClient) -> RunTools:
             builtins=BuiltinToolRunner(broker_token=broker_token, broker_access=direct),
             broker_token=broker_token,
             broker_access=direct,
+            memory=client,
         )
     )
 

@@ -29,7 +29,12 @@ from oaf_kernel.packages import identity_digest, parse_manifest
 from oaf_box.builtin import _route, build
 from oaf_box.library import BoxPlatform, BoxToolRunner, route_env_name
 from oaf_box.library.routes import credential_free_route
-from oaf_box.library.runner import FREE_ROUTE_TOOLS, SAVE_ARTIFACT
+from oaf_box.library.runner import (
+    FREE_ROUTE_TOOLS,
+    READ_MEMORY,
+    SAVE_ARTIFACT,
+    SAVE_MEMORY,
+)
 from tests.builtin import upstream
 from tests.builtin.conftest import Box, fingerprint
 
@@ -130,7 +135,7 @@ async def test_every_builtin_example_is_schema_valid_and_runs_in_a_box(box: Box)
                 assert result.output["outcome"] == "done", name
             # Everything these tools return came from outside the tenant; a stored workspace
             # file's receipt did not.
-            assert result.untrusted is (name != "files.save_artifact"), name
+            assert result.untrusted is (name not in {"files.save_artifact", "memory.save"}), name
 
 
 def _reached(box: Box, name: str) -> int:
@@ -138,6 +143,8 @@ def _reached(box: Box, name: str) -> int:
         return len(box.mail.routes.requests)
     if name == "files.save_artifact":
         return len(box.artifacts.saved)
+    if name.startswith("memory."):
+        return box.memory.calls
     return len(box.broker.seen)
 
 
@@ -593,4 +600,4 @@ def test_the_tools_name_routes_as_the_library_does() -> None:
     # The tools the library gives credential-free routes are exactly the package's tools that
     # declare neither a connection kind nor hosts.
     free = {t["name"] for t in _tools() if "connection_kind" not in t and not t.get("hosts")}
-    assert free - {SAVE_ARTIFACT} == set(FREE_ROUTE_TOOLS)
+    assert free - {SAVE_ARTIFACT, READ_MEMORY, SAVE_MEMORY} == set(FREE_ROUTE_TOOLS)

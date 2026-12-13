@@ -7,7 +7,8 @@
       "0.1.3": "sha256:61cae45e126be8035a968ce2199d7194cedffde8f000b046be6e3857eaea48e1",
       "0.1.4": "sha256:7b54a07bfb1b270297bfd337034af6de176aee09501079d7ad3b7543ef8e5304",
       "0.1.5": "sha256:31a9a82d3a8c0ecac8caeb0a5cb4a3c3fbc3376b3639e53abbe621cbfc76cbd4",
-      "0.1.6": "sha256:d01d34f89f6a915f7467e0790ae73891ccc821a751d0051ddf49b694ccdd469b"
+      "0.1.6": "sha256:d01d34f89f6a915f7467e0790ae73891ccc821a751d0051ddf49b694ccdd469b",
+      "0.1.7": "sha256:55886432cd681c663e2654e7a68da85d2918fdb90becbf928d3bd7237fac47a5"
     },
     "tools": {
       "calendar.create_event@1": "sha256:796995806efcc9653a00c0aa3bfb56e2340ad4f73dc042f8482a55bc9886b33e",
@@ -32,7 +33,10 @@
       "memory.read@1": "sha256:e54fa31a24068ec95f694fb1f5d2f14eaa98b999c718041f488c5cae0595cce1",
       "memory.save@1": "sha256:19146030bff18436b009dee1468af7a0d3dec989c556fe397ffb3a0c6ca37357",
       "rss.read@1": "sha256:ba1153e1047db30fc0633279c2024eba3b7da5ee6feae477a5d6607d893818b1",
-      "web.fetch@1": "sha256:82e0c7a61bc882b13503430b574ccae7c4b15e9228c6ab9309775226663bbc6a"
+      "serpapi.search@1": "sha256:2de4173bce2d98d1d7fa996ce52a8a8769dd31f21239bf7ff7f187db7c3f4bc5",
+      "web.fetch@1": "sha256:82e0c7a61bc882b13503430b574ccae7c4b15e9228c6ab9309775226663bbc6a",
+      "yt2txt.get_transcript@1": "sha256:c2b5ab75a7646dce674bafd7af5965c9683e0702ef7436342862e98d13180158",
+      "yt2txt.transcribe@1": "sha256:205759cc8c7bc4ae4ab3c7ac7155bc22893c316fcae0eae9c56ee4d5b632c80d"
     }
   },
   "oaf/assistant": {

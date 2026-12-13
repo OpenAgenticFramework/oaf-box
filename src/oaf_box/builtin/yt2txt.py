@@ -6,8 +6,8 @@
 ``yt2txt.transcribe`` gives the words of one video. The service works in the background, so the
 tool starts the job, waits up to ``WAIT_S`` and answers the transcript, or ``processing`` with the
 job's id for ``yt2txt.get_transcript`` to ask again. A transcript costs the connection's minutes,
-so a video the account already transcribed, or is transcribing, is read again and never started
-twice: that also makes a repeated call safe.
+so a video among the account's newest ``RECENT_JOBS`` that is done or running is read again and not
+started twice: that also makes a repeated call safe.
 """
 
 import json
@@ -144,6 +144,7 @@ def _answer(
     job_id: str, status: str, job: dict[str, Any], words: str, offset: int
 ) -> dict[str, Any]:
     video = _object(job.get("video"))
+    length = job.get("duration_seconds")
     end = offset + MAX_TEXT_CHARS
     more = len(words) > end
     return {
@@ -151,7 +152,7 @@ def _answer(
         "status": status,
         "title": str(video.get("title") or ""),
         "channel": str(video.get("channel") or ""),
-        "duration_seconds": float(job.get("duration_seconds") or 0),
+        "duration_seconds": length if isinstance(length, (int, float)) else 0,
         "language": str(_object(job.get("transcription")).get("language") or ""),
         "text": words[offset:end],
         "truncated": more,

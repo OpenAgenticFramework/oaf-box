@@ -49,6 +49,12 @@ async def test_a_video_the_account_already_has_is_never_started_again(
     assert [s.method for s in box.broker.seen] == ["GET", "GET"]
 
 
+async def test_an_odd_length_is_left_out(box: Box) -> None:
+    box.broker.routes[YT2TXT] = [Answer("GET", _JOB, body=yt_job(duration_seconds="3:20"))]
+    result = await box.call("yt2txt.get_transcript", {"job_id": YT_JOB})
+    assert result.output is not None and result.output["duration_seconds"] == 0
+
+
 async def test_a_failed_job_does_not_stop_a_new_try(box: Box) -> None:
     box.broker.routes[YT2TXT][0] = Answer("GET", "/v1/jobs", body={"jobs": [yt_job("failed")]})
     result = await box.call("yt2txt.transcribe", {"url": YT_URL})

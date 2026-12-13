@@ -1712,7 +1712,7 @@
     },
     {
       "name": "yt2txt.transcribe",
-      "description": "Gets the words said in a YouTube video through the connected yt2txt account. Waits for a short video; for a long one it answers processing and a job_id to read later with yt2txt.get_transcript. A video that was already transcribed is not charged again.",
+      "description": "Gets the words said in a YouTube video through the connected yt2txt account. Waits for a short video; for a long one it answers processing and a job_id to read later with yt2txt.get_transcript. A video transcribed recently is not charged again.",
       "schema_version": 1,
       "input_schema": {
         "type": "object",

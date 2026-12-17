@@ -16,18 +16,24 @@ Messages, and who may send them:
   be as large as a file (``MAX_ANSWER_FRAME_BYTES``).
 * code side -> executor: ``read_file`` ``{file_ref, max_bytes}``, ``write_file`` ``{name,
   content_type, path}`` (a file the code wrote under ``out/``), ``result`` ``{value, log}`` and
-  ``error`` ``{kind, traceback, log}``. **Nothing else**: the executor closes the invocation on any
-  other message (``CODE_SIDE_MESSAGES``).
+  ``error`` ``{kind, traceback, log}``, plus ``exception_type`` on a ``code_error`` the code raised
+  (``KNOWN_EXCEPTION_TYPES``). **Nothing else**: the executor closes the invocation on any other
+  message (``CODE_SIDE_MESSAGES``).
 """
 
+import builtins
 import hashlib
 import hmac
+import importlib
 import json
+import re
 import secrets
 import socket
 import struct
 import time
+from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 __all__ = [
@@ -35,7 +41,12 @@ __all__ = [
     "CODE_SIDE_MESSAGES",
     "CODE_UID",
     "ERROR_KINDS",
+    "EXCEPTION_TYPE_MAX_LENGTH",
+    "EXCEPTION_TYPE_MODULES",
+    "EXCEPTION_TYPE_NAMES",
+    "EXCEPTION_TYPE_PATTERN",
     "EXECUTOR_UID",
+    "KNOWN_EXCEPTION_TYPES",
     "MAX_ANSWER_FRAME_BYTES",
     "MAX_FILE_BYTES",
     "MAX_FRAME_BYTES",
@@ -49,6 +60,7 @@ __all__ = [
     "ChannelClosed",
     "ChannelSecretMissing",
     "FrameTooLarge",
+    "is_exception_type",
     "new_nonce",
     "proof",
     "proof_matches",
@@ -86,8 +98,62 @@ MAX_ANSWER_FRAME_BYTES = (MAX_FILE_BYTES * 4) // 3 + 1024 * 1024
 CODE_SIDE_MESSAGES = frozenset({"read_file", "write_file", "result", "error"})
 #: ``error.kind``: what failed, each mapped to its step error by the executor.
 ERROR_KINDS = frozenset({"code_error", "timeout", "process_limit", "output_too_large"})
+#: ``error.exception_type``, which the executor passes on as ``StepError.details["exception_type"]``
+#: of a ``step.code_error`` (oaf-kernel#52): the class name of the exception the code raised, never
+#: its message or traceback. The same rule as the kernel's ``STEP_EXCEPTION_TYPE_PATTERN`` and
+#: ``STEP_EXCEPTION_TYPE_MAX_LENGTH``, kept here because the code side runs on the standard library.
+EXCEPTION_TYPE_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"
+EXCEPTION_TYPE_MAX_LENGTH = 128
+_EXCEPTION_TYPE = re.compile(EXCEPTION_TYPE_PATTERN)
+#: Besides the built-ins, the standard-library modules whose exception classes may be named: cheap
+#: to import, and what code over items commonly raises from.
+EXCEPTION_TYPE_MODULES = (
+    "binascii",
+    "csv",
+    "decimal",
+    "json.decoder",
+    "re",
+    "statistics",
+    "struct",
+    "zlib",
+)
 
 _LENGTH = struct.Struct(">I")
+
+
+def is_exception_type(value: object) -> bool:
+    """Whether ``value`` may be an ``error.exception_type``: a string of at most
+    ``EXCEPTION_TYPE_MAX_LENGTH`` characters matching ``EXCEPTION_TYPE_PATTERN``."""
+    return (
+        isinstance(value, str)
+        and len(value) <= EXCEPTION_TYPE_MAX_LENGTH
+        and _EXCEPTION_TYPE.fullmatch(value) is not None
+    )
+
+
+def _known_exception_types() -> dict[type[BaseException], str]:
+    known: dict[type[BaseException], str] = {}
+    for value in vars(builtins).values():
+        if isinstance(value, type) and issubclass(value, BaseException):
+            known.setdefault(value, value.__qualname__)
+    for module_name in EXCEPTION_TYPE_MODULES:
+        for value in vars(importlib.import_module(module_name)).values():
+            if isinstance(value, type) and issubclass(value, BaseException):
+                known.setdefault(value, f"{value.__module__}.{value.__qualname__}")
+    return {cls: name for cls, name in known.items() if is_exception_type(name)}
+
+
+#: The only exception classes an ``exception_type`` may name, each by the name it had when this
+#: module loaded, before any code ran: the built-ins bare (``KeyError``), the classes of
+#: ``EXCEPTION_TYPE_MODULES`` module-qualified (``json.decoder.JSONDecodeError``). Never a class
+#: the code defines or a third-party one: code can build a class under any name, a secret included,
+#: so such a class is named by its first base in this table (the sandbox's ``exception_type``).
+KNOWN_EXCEPTION_TYPES: Mapping[type[BaseException], str] = MappingProxyType(
+    _known_exception_types()
+)
+#: What the executor accepts as ``exception_type``. The code side can send any message on its
+#: channel, so the executor holds this list itself and drops a name not on it.
+EXCEPTION_TYPE_NAMES = frozenset(KNOWN_EXCEPTION_TYPES.values())
 
 
 class ChannelClosed(Exception):

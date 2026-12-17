@@ -476,6 +476,49 @@ async def test_a_slow_drip_frame_from_the_runner_is_an_executor_timeout(
             "output_too_large",
             None,
         ),
+        (
+            {
+                "type": "error",
+                "kind": "code_error",
+                "traceback": "",
+                "log": "",
+                "exception_type": 1,
+            },
+            "channel_refused",
+            "exception_type_invalid",
+        ),
+        (
+            {
+                "type": "error",
+                "kind": "code_error",
+                "traceback": "",
+                "log": "",
+                "exception_type": "KeyError: 'secret'",
+            },
+            "channel_refused",
+            "exception_type_invalid",
+        ),
+        (
+            {
+                "type": "error",
+                "kind": "code_error",
+                "traceback": "",
+                "log": "",
+                "exception_type": "E" * 129,
+            },
+            "channel_refused",
+            "exception_type_invalid",
+        ),
+        (
+            {"type": "error", "kind": "timeout", "traceback": "", "log": "", "exception_type": "E"},
+            "channel_refused",
+            "exception_type_invalid",
+        ),
+        (
+            {"type": "result", "value": {}, "log": "", "exception_type": "KeyError"},
+            "channel_refused",
+            "message_fields",
+        ),
     ],
     ids=[
         "result-extra-field",
@@ -484,6 +527,11 @@ async def test_a_slow_drip_frame_from_the_runner_is_an_executor_timeout(
         "traceback-over",
         "log-over",
         "value-over-the-output-rule",
+        "exception-type-not-a-string",
+        "exception-type-with-a-message",
+        "exception-type-over-128",
+        "exception-type-on-another-kind",
+        "exception-type-on-a-result",
     ],
 )
 async def test_results_and_errors_are_checked_like_every_other_message(
@@ -492,3 +540,29 @@ async def test_results_and_errors_are_checked_like_every_other_message(
     FakeRunner(tmp_path, [reply], hold=True)
     outcome = await _channel(lab, tmp_path).invoke("", {}, "per_item", 5)
     assert (outcome.kind, outcome.reason) == (kind, reason)
+
+
+@pytest.mark.parametrize(
+    ("sent", "kept"),
+    [
+        ("json.decoder.JSONDecodeError", "json.decoder.JSONDecodeError"),
+        ("KeyError", "KeyError"),
+        ("sk_live_abc123", None),
+        ("mymodule.ParseError", None),
+    ],
+)
+async def test_an_error_s_exception_type_is_kept_only_when_known(
+    lab: Lab, tmp_path: Path, sent: str, kept: str | None
+) -> None:
+    """A ``code_error``'s ``exception_type`` is kept only when it names a known class; any other
+    well-formed name is dropped and the error stays a code error."""
+    reply = {
+        "type": "error",
+        "kind": "code_error",
+        "traceback": "",
+        "log": "",
+        "exception_type": sent,
+    }
+    FakeRunner(tmp_path, [reply], hold=True)
+    outcome = await _channel(lab, tmp_path).invoke("", {}, "per_item", 5)
+    assert (outcome.kind, outcome.exception_type) == ("code_error", kept)

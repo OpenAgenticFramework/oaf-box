@@ -81,10 +81,9 @@ def test_the_known_classes_are_built_ins_and_listed_modules_only() -> None:
 
 def test_exception_type_reads_the_class_only() -> None:
     assert exception_type(KeyError(SECRET)) == "KeyError"
-    try:
+    with pytest.raises(ValueError) as raised:
         json.loads("not json")
-    except ValueError as failure:
-        assert exception_type(failure) == "json.decoder.JSONDecodeError"
+    assert exception_type(raised.value) == "json.decoder.JSONDecodeError"
 
     class sk_live_abc123(LookupError):  # noqa: N801 - a secret as a class name
         pass

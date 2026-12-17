@@ -59,6 +59,7 @@ __all__ = [
     "DEFAULT_TIMEOUT_S",
     "EVENT_PAGE",
     "BoxClient",
+    "MAX_REQUEST_BODY_BYTES",
     "FileTooLarge",
     "args_digest",
     "new_http_client",
@@ -70,6 +71,11 @@ DEFAULT_TIMEOUT_S = 30.0
 EVENT_PAGE = 200
 # A run's own stream, read on (re)start, is bounded: this many pages is far past any diagnostic run.
 _MAX_EVENT_PAGES = 500
+
+#: The longest request body the API relay forwards (oaf-api's ``FORWARD_BODY_LIMIT``); a longer
+#: one is refused with 413 ``request.too_large``. File content goes to its upload link, which is
+#: streamed and not held to this.
+MAX_REQUEST_BODY_BYTES = 1024 * 1024
 
 # Answers that mean "try again later" rather than "no".
 _RETRYABLE = frozenset({408, 425, 429, 500, 502, 503, 504})
@@ -716,12 +722,27 @@ class BoxClient:
             return None
         return StepAssignment.model_validate(answer)
 
+    def _step_result_body(self, result: StepResult) -> dict[str, Any]:
+        return {"fencing": self.fencing, "result": result.model_dump(mode="json", by_alias=True)}
+
+    def step_result_bytes(self, result: StepResult) -> int:
+        """The size of the body ``report_step_result`` sends for ``result``, encoded as httpx
+        encodes a JSON body."""
+        return len(
+            json.dumps(
+                self._step_result_body(result),
+                ensure_ascii=False,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode()
+        )
+
     async def report_step_result(self, step_id: str, result: StepResult) -> None:
         """``reportStepResult`` with the claim's fencing."""
         await self._api(
             "POST",
             f"/v1/runs/{self.run_id}/steps/{step_id}/result",
-            body={"fencing": self.fencing, "result": result.model_dump(mode="json", by_alias=True)},
+            body=self._step_result_body(result),
         )
 
     # ------------------------------------------------------------------ the broker

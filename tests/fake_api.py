@@ -13,6 +13,9 @@ orchestrator does not hold:
 * **an outage**: ``down_for(seconds)`` refuses every connection until that much *virtual* time has
   passed (``sleep`` advances it), or ``up()``;
 * **M18's two file calls**, a stand-in for the upload link;
+* **the relay's body cap**: oaf-api forwards a request body of at most 1 MiB
+  (``FORWARD_BODY_LIMIT``) and refuses a longer one with 413 ``request.too_large``; an upload to a
+  file link is streamed past it;
 * **the broker and the diag-sink**: a provider route ``/c/diag`` that requires the broker token and
   counts effects per idempotency key, as the glue's ``tests/fixtures/diag-sink`` does.
 
@@ -67,6 +70,9 @@ BROKER_TOKEN = "planted-broker-token"
 PUBLIC_URL = "https://public.example.invalid"
 
 DAY = timedelta(days=1)
+#: oaf-api's ``FORWARD_BODY_LIMIT``, written out here rather than imported from the box, so the
+#: box's own bound is tested against the relay's and not against itself.
+RELAY_BODY_LIMIT = 1024 * 1024
 
 
 @dataclass
@@ -262,6 +268,8 @@ class FakeApi:
         parts = path.strip("/").split("/")
         method = request.method
         upload = parts[:2] == ["v1", "files"] and method == "PUT"
+        if not upload and len(request.content) > RELAY_BODY_LIMIT:
+            return _json(413, {"error": {"code": "request.too_large", "details": {}}})
         body: Any = json.loads(request.content) if request.content and not upload else None
         o = self.orchestrator
         if parts[:2] == ["v1", "files"] and method == "GET" and parts[3:] == ["content"]:

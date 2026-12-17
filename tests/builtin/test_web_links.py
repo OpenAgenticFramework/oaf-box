@@ -80,3 +80,14 @@ def test_odd_hrefs() -> None:
 def test_page_text_is_unchanged_by_links() -> None:
     html = '<title>T</title><p>Hello <a href="/x">there</a></p>'
     assert page_text(html) == ("T", "Hello there")
+
+
+def test_unsafe_characters_are_percent_encoded_and_encoded_ones_kept() -> None:
+    """A browser encodes a space or a non-ASCII letter in a link; sent raw, the request line is
+    refused and the site reads as unreachable."""
+    html = '<a href="/My Report.pdf">R</a><a href="/a%20b?q=x y">Q</a><a href="/café">C</a>'
+    assert [link["url"] for link in page_links(html, BASE)[0]] == [
+        "https://news.example.com/My%20Report.pdf",
+        "https://news.example.com/a%20b?q=x%20y",
+        "https://news.example.com/caf%C3%A9",
+    ]

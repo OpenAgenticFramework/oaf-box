@@ -28,7 +28,7 @@ left out. The page's text is the same with or without them.
 
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import urldefrag, urljoin, urlsplit
+from urllib.parse import quote, urldefrag, urljoin, urlsplit, urlunsplit
 
 from ._route import Failure, get_following, split_url, text
 
@@ -37,6 +37,7 @@ MAX_TEXT_CHARS = 200_000
 MAX_LINKS = 500
 MAX_LINK_TEXT = 200
 MAX_LINK_URL = 2048
+_URL_SAFE = "%/:@!$&'()*+,;=~-._?[]"
 _SKIPPED = frozenset({"script", "style", "noscript", "template", "svg"})
 _BLOCKS = frozenset({"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section"})
 
@@ -119,11 +120,17 @@ def _absolute(base: str, href: str) -> str | None:
     """``href`` resolved against ``base`` without its fragment, or ``None`` when it is not an
     http(s) URL, is longer than ``MAX_LINK_URL`` or does not parse."""
     try:
-        url = urldefrag(urljoin(base, href.strip())).url
-        scheme = urlsplit(url).scheme
+        parts = urlsplit(urldefrag(urljoin(base, href.strip())).url)
     except ValueError:
         return None
-    if scheme not in ("http", "https") or len(url) > MAX_LINK_URL:
+    # As a browser does: a space or a non-ASCII letter in the path or query is percent-encoded
+    # (sent raw, the request line is refused), and what is already encoded stays as it is.
+    url = urlunsplit(
+        parts._replace(
+            path=quote(parts.path, safe=_URL_SAFE), query=quote(parts.query, safe=_URL_SAFE)
+        )
+    )
+    if parts.scheme not in ("http", "https") or len(url) > MAX_LINK_URL:
         return None
     return url
 

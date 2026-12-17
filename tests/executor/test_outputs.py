@@ -14,6 +14,7 @@ from oaf_box.executor import files
 from oaf_box.executor.files import items_jsonl
 from oaf_box.executor.outputs import file_pin
 from tests.executor.conftest import BoxLost, Lab, StubTools, assignment, descriptor
+from tests.fake_api import RELAY_BODY_LIMIT
 
 HTTP = ToolPin(
     package="oaf/builtin",
@@ -54,6 +55,51 @@ async def test_a_result_within_the_threshold_stays_inline(lab: Lab) -> None:
     await lab.executor(lab.box(), StubTools(())).run()
     [result] = lab.api.orchestrator.step_results(lab.run_id)
     assert result.outputs["main"] == [{"n": 1, "seen": True}]
+    assert lab.api.files == {}
+
+
+def _report_bytes(lab: Lab) -> int:
+    """The body of the one ``reportStepResult`` the box sent."""
+    [sent] = [r for r in lab.api.requests if r.url.path.endswith("/result")]
+    return len(sent.content)
+
+
+async def test_a_result_under_the_threshold_but_over_the_relay_cap_goes_by_reference(
+    lab: Lab,
+) -> None:
+    """oaf-box#21: the threshold is 10 MB by default but the API relay refuses a body over 1 MiB,
+    so a port between the two is stored, not sent inline and refused with a 413."""
+    items = [{"n": i, "text": "x" * 1000} for i in range(1100)]
+    assert 1024 * 1024 < files.port_inline_bytes(items) < 10 * 1_048_576
+    lab.api.orchestrator.assign_step(lab.run_id, assignment("data.set", items, {"fields": {}}))
+    await lab.executor(lab.box(), StubTools(())).run()
+    [result] = lab.api.orchestrator.step_results(lab.run_id)
+    assert result.status == "succeeded"
+    port = result.outputs["main"]
+    assert isinstance(port, ItemsRef)
+    assert lab.api.files[port.file_id] == items_jsonl(items)
+    assert _report_bytes(lab) <= RELAY_BODY_LIMIT
+
+
+async def test_a_port_that_fits_but_whose_report_would_not_goes_by_reference(lab: Lab) -> None:
+    """The cap is on the whole request, so a port a few bytes under 1 MiB is still stored when
+    the rest of the report would carry the body over it."""
+    item_bytes = files.port_inline_bytes([{"text": ""}])
+    items = [{"text": "x" * (RELAY_BODY_LIMIT - item_bytes - 10)}]
+    assert files.port_inline_bytes(items) < RELAY_BODY_LIMIT
+    lab.api.orchestrator.assign_step(lab.run_id, assignment("data.set", items, {"fields": {}}))
+    await lab.executor(lab.box(), StubTools(())).run()
+    [result] = lab.api.orchestrator.step_results(lab.run_id)
+    assert isinstance(result.outputs["main"], ItemsRef)
+    assert _report_bytes(lab) <= RELAY_BODY_LIMIT
+
+
+async def test_a_port_well_under_the_relay_cap_stays_inline(lab: Lab) -> None:
+    items = [{"n": i, "text": "x" * 1000} for i in range(900)]
+    lab.api.orchestrator.assign_step(lab.run_id, assignment("data.set", items, {"fields": {}}))
+    await lab.executor(lab.box(), StubTools(())).run()
+    [result] = lab.api.orchestrator.step_results(lab.run_id)
+    assert result.outputs["main"] == items
     assert lab.api.files == {}
 
 

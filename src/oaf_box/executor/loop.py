@@ -25,7 +25,10 @@ the box output kinds (``outputs``), each given only its own pin's package and it
 ``per_item`` mode run once per item: a failed item is one ``item_errors`` entry and the others still
 deliver (P4S-25). ``all_items`` mode runs a tool or output node once, over the one resolved settings
 dict. Each output port is reported inline within ``item_reference_threshold_bytes`` and as an
-``ItemsRef`` above it.
+``ItemsRef`` above it, and also as an ``ItemsRef`` whenever reporting it inline would carry the
+``reportStepResult`` body past what the API relay accepts (``MAX_REQUEST_BODY_BYTES``, 1 MiB). The
+threshold defaults to 10 MB, so without that second bound a port between the two was refused with
+a 413 and ended the run (oaf-box#21).
 """
 
 import asyncio
@@ -46,7 +49,7 @@ from oaf_kernel.contracts.m09_orchestrator import (
     StepResult,
 )
 
-from oaf_box.agent.client import BoxClient
+from oaf_box.agent.client import MAX_REQUEST_BODY_BYTES, BoxClient
 from oaf_box.agent.errors import Refused, TokenExpired, Unreachable
 from oaf_box.agent.events import payload_bytes
 from oaf_box.executor import data_nodes, outputs
@@ -70,6 +73,8 @@ OUTPUT_PORT = "main"
 #: A lost answer is asked again this many times, with a growing pause, before the box gives up.
 CALL_ATTEMPTS = 5
 _FIRST_PAUSE_S = 0.5
+# A duration with more digits than any step takes, for sizing a report before it is timed.
+_WIDEST_DURATION_MS = 10**15
 #: A run's step count is bounded by its limits; this is far past any of them, so a loop cannot spin.
 MAX_STEPS = 100_000
 SUPPORTED_KINDS = frozenset(
@@ -194,10 +199,11 @@ class ExecutorLoop:
                 duration_ms=_ms(started),
                 tokens=None,
             )
+        inline_limit = min(
+            assignment.item_reference_threshold_bytes, self._inline_room(item_errors)
+        )
         try:
-            port = await store_port(
-                self.client, produced, assignment.item_reference_threshold_bytes
-            )
+            port = await store_port(self.client, produced, inline_limit)
         except OutputTooLarge:
             return StepResult(
                 status="failed",
@@ -214,6 +220,20 @@ class ExecutorLoop:
             duration_ms=_ms(started),
             tokens=None,
         )
+
+    def _inline_room(self, item_errors: list[StepError]) -> int:
+        """How many bytes of inline items the step's report can carry and stay within
+        ``MAX_REQUEST_BODY_BYTES``: the cap less the report with an empty port. The duration is
+        measured at its widest, since it is only known once the port is stored."""
+        empty = StepResult(
+            status="failed" if item_errors else "succeeded",
+            outputs={OUTPUT_PORT: []},
+            error=None,
+            item_errors=item_errors,
+            duration_ms=_WIDEST_DURATION_MS,
+            tokens=None,
+        )
+        return MAX_REQUEST_BODY_BYTES - self.client.step_result_bytes(empty) + len("[]")
 
     async def _apply(
         self,

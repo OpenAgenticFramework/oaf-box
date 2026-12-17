@@ -382,7 +382,9 @@ class ExecutorLoop:
 
 def _code_error(outcome: Outcome, index: int | None, timeout_s: int) -> StepError:
     """A failed invocation as a step error that names the limit it hit; the traceback is in the
-    node's log, never in the error."""
+    node's log, never in the error. A code error the code raised carries the exception's class
+    name as ``details["exception_type"]`` (oaf-kernel#52): a built-in or standard-library class,
+    or the first such base of a class the code defined; never its message."""
     match outcome.kind:
         case "timeout":
             return _error("step.timeout", index, limit="timeout_s", value=timeout_s)
@@ -392,6 +394,8 @@ def _code_error(outcome: Outcome, index: int | None, timeout_s: int) -> StepErro
             return _error("step.output_too_large", index, limit="output_bytes")
         case "channel_refused":
             return _error("step.code_error", index, reason=outcome.reason or "channel_refused")
+    if outcome.kind == "code_error" and outcome.exception_type is not None:
+        return _error("step.code_error", index, exception_type=outcome.exception_type)
     return _error("step.code_error", index)
 
 

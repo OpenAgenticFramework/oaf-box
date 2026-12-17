@@ -36,7 +36,7 @@ from oaf_kernel.contracts.m08_workflows import WorkflowGraph, WorkflowSettings
 from oaf_kernel.expressions import CelExpressionLibrary
 from oaf_kernel.expressions.models import ExpressionError
 from oaf_kernel.workflows.node_kinds import CATALOGUE_V1
-from oaf_kernel.workflows.recipes import DEFAULT_LIMIT, search_recipes
+from oaf_kernel.workflows.recipes import DEFAULT_LIMIT, MAX_QUERY_LENGTH, search_recipes
 from oaf_kernel.workflows.shapes import draft_scope_shapes
 from pydantic import SecretStr
 
@@ -549,6 +549,8 @@ class FakeAssistantApi:
         if op == "listNodeKinds":
             return httpx.Response(200, json={"items": NODE_KINDS, "next_cursor": None})
         if op == "listRecipes":
+            if not 1 <= len(query["q"]) <= MAX_QUERY_LENGTH:  # oaf-api's ``listRecipes``
+                return _error(422, "request.validation")
             limit = int(query.get("limit", DEFAULT_LIMIT))
             found = search_recipes(query["q"], limit=limit)
             return httpx.Response(200, json=found.model_dump(mode="json"))

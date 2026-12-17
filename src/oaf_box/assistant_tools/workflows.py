@@ -92,6 +92,7 @@ __all__ = [
     "disconnect",
     "get",
     "find_recipes",
+    "recipe_query",
     "list_node_kinds",
     "lock",
     "remove_node",
@@ -112,6 +113,9 @@ LOCKED = (
 )
 #: The node fields ``workflows.add_node`` passes through (M08 ``Node``), beside ``id`` and ``kind``.
 NODE_FIELDS = ("settings", "mode", "position", "on_error", "always_run", "retry")
+#: The longest ``q`` ``listRecipes`` takes (``oaf_kernel.workflows.recipes.MAX_QUERY_LENGTH``; this
+#: module is standard library only, so it keeps its own copy, held equal by a test).
+MAX_RECIPE_QUERY = 200
 #: Vertical distance between nodes the tool places itself; the canvas lays the graph out again.
 _ROW = 120
 
@@ -135,9 +139,27 @@ async def list_node_kinds(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
 async def find_recipes(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     """Recipes for a task in plain words (OpenAgenticFramework#743): which node kinds and tools to
     combine, the steps in order, the limits and a minimal example, best first, and the index of
-    every recipe. The platform's own text, answered as the API gave it."""
-    answer = await ctx.call("recipes.find", query=pick(args, "q", "limit"))
+    every recipe. The platform's own text, answered as the API gave it.
+
+    The task comes at any length and is shortened here to what ``listRecipes`` takes
+    (``recipe_query``), so a long request is searched rather than bounced back to the person
+    (OpenAgenticFramework#56)."""
+    query = pick(args, "q", "limit")
+    query["q"] = recipe_query(query["q"])
+    answer = await ctx.call("recipes.find", query=query)
     return _object(answer)
+
+
+def recipe_query(task: str) -> str:
+    """``task`` with its whitespace folded, cut at the last whole word that fits
+    ``MAX_RECIPE_QUERY``, or at the limit itself when the first word alone is longer."""
+    folded = " ".join(task.split())
+    if not folded:  # only whitespace: sent as it came, so the API answers it as before
+        return task[:MAX_RECIPE_QUERY]
+    if len(folded) <= MAX_RECIPE_QUERY:
+        return folded
+    cut = folded[: MAX_RECIPE_QUERY + 1].rsplit(" ", 1)[0]
+    return cut if len(cut) <= MAX_RECIPE_QUERY else folded[:MAX_RECIPE_QUERY]
 
 
 #: What a check that named no source answers beside ``ok`` (OpenAgenticFramework#628): with nothing

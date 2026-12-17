@@ -108,6 +108,27 @@ async def test_web_fetch_follows_a_redirect_to_an_allowed_host_through_its_own_r
     assert second.route == DOCS
 
 
+async def test_links_resolve_against_the_page_the_redirect_landed_on(make_box: MakeBox) -> None:
+    """A relative link means the page it is on: the last hop, not the URL the agent gave."""
+    box = await _redirect_box(make_box)
+    box.broker.route(SITE, [_redirect("/old", "https://docs.example.org/guide/start", 301)])
+    box.broker.route(
+        DOCS,
+        [
+            Answer(
+                "GET",
+                "/guide/start",
+                body='<a href="next">N</a>',
+                headers={"Content-Type": "text/html"},
+            )
+        ],
+    )
+    moved = await box.call("web.fetch", {"url": "https://example.com/old"})
+    assert moved.output is not None, moved.error
+    assert moved.output["url"] == "https://example.com/old"
+    assert moved.output["links"] == [{"text": "N", "url": "https://docs.example.org/guide/next"}]
+
+
 async def test_web_fetch_refuses_a_redirect_to_a_host_not_allowed_and_never_contacts_it(
     make_box: MakeBox,
 ) -> None:

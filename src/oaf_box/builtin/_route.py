@@ -31,6 +31,7 @@ Every failure a tool means is a ``Failure`` naming a catalogued code; the messag
 plus an HTTP status, never anything the upstream wrote.
 """
 
+import dataclasses
 import hashlib
 import http.client
 import json
@@ -142,13 +143,14 @@ def split_url(url: str) -> tuple[str, str]:
 
 @dataclass
 class Response:
-    """One answer: status, headers (lower-cased names), body, and whether the body was cut at
-    ``max_bytes``."""
+    """One answer: status, headers (lower-cased names), body, whether the body was cut at
+    ``max_bytes``, and the URL that answered (set by ``get_following``, else empty)."""
 
     status: int
     headers: dict[str, str]
     body: bytes
     truncated: bool = False
+    url: str = ""
 
     def json(self) -> object:
         try:
@@ -332,7 +334,8 @@ def get_following(
     must pass ``split_url`` and ``free_route`` exactly as a URL in the input does; otherwise, or on
     a sixth redirect, ``tool.redirect_refused``, and that hop is never contacted. Every hop is a
     ``GET`` with no body; the input's headers go only to the first host. The whole call shares one
-    ``TIMEOUT_S`` deadline. A redirect with no ``Location`` is returned as the answer."""
+    ``TIMEOUT_S`` deadline. A redirect with no ``Location`` is returned as the answer. The answer's
+    ``url`` is the URL of the hop that gave it."""
     deadline = time.monotonic() + TIMEOUT_S
     first, rest = split_url(url)
     base, current, host = free_route(first), url, first
@@ -341,7 +344,7 @@ def get_following(
         answer = send(base, "GET", rest, headers=sent, max_bytes=max_bytes, deadline=deadline)
         location = answer.headers.get("location")
         if answer.status not in REDIRECT_STATUSES or not location:
-            return answer
+            return dataclasses.replace(answer, url=current)
         if hop == MAX_REDIRECTS:
             raise Failure("tool.redirect_refused", f"more than {MAX_REDIRECTS} redirects")
         try:

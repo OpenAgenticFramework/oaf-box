@@ -1,6 +1,6 @@
 {
   "name": "oaf/builtin",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "manifest_schema_version": 1,
   "min_platform_version": "0.1.0",
   "runtime": "python",
@@ -214,8 +214,8 @@
     },
     {
       "name": "web.fetch",
-      "description": "Reads a web page, or a public web API's JSON or text answer, from one of the agent's allowed hosts, and returns its readable text. Follows at most 5 redirects, each to an allowed host.",
-      "schema_version": 1,
+      "description": "Reads a web page, or a public web API's JSON or text answer, from one of the agent's allowed hosts, and returns its readable text and, for a page, its links as full URLs. Follows at most 5 redirects, each to an allowed host.",
+      "schema_version": 2,
       "input_schema": {
         "type": "object",
         "properties": {
@@ -250,6 +250,28 @@
           "text": {
             "type": "string"
           },
+          "links": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "url": {
+                  "type": "string",
+                  "maxLength": 2048
+                }
+              },
+              "required": [
+                "text",
+                "url"
+              ],
+              "additionalProperties": false
+            }
+          },
           "truncated": {
             "type": "boolean"
           }
@@ -260,6 +282,7 @@
           "content_type",
           "title",
           "text",
+          "links",
           "truncated"
         ],
         "additionalProperties": false
@@ -276,7 +299,8 @@
         "json",
         "fetch",
         "download",
-        "read"
+        "read",
+        "links"
       ]
     },
     {

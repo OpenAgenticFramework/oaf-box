@@ -17,15 +17,26 @@ as if it had read the site. A refusal by the broker keeps its own code and names
 At most ``MAX_PAGE_BYTES`` are read and ``MAX_TEXT_CHARS`` of text returned. A page cut at either
 says so twice: ``truncated: true``, and a note at the end of its text naming how much of how much
 the model got (OpenAgenticFramework#758).
+
+A page also returns its links (OpenAgenticFramework#55): each ``<a href>`` outside a skipped block,
+in page order, as ``{text, url}``. The URL is absolute, resolved against the page's ``<base href>``
+and the address the page was finally read from; only ``http`` and ``https``, without the fragment,
+each URL once with its first text. At most ``MAX_LINKS`` are returned (``truncated`` says when more
+were found), text is cut at ``MAX_LINK_TEXT`` characters and a URL longer than ``MAX_LINK_URL`` is
+left out. The page's text is the same with or without them.
 """
 
 from html.parser import HTMLParser
 from typing import Any
+from urllib.parse import urldefrag, urljoin, urlsplit
 
 from ._route import Failure, get_following, split_url, text
 
 MAX_PAGE_BYTES = 2 * 1024 * 1024
 MAX_TEXT_CHARS = 200_000
+MAX_LINKS = 500
+MAX_LINK_TEXT = 200
+MAX_LINK_URL = 2048
 _SKIPPED = frozenset({"script", "style", "noscript", "template", "svg"})
 _BLOCKS = frozenset({"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section"})
 
@@ -37,6 +48,9 @@ class _Text(HTMLParser):
         self.title = ""
         self._skip = 0
         self._in_title = False
+        self.base: str | None = None
+        self.anchors: list[tuple[str, list[str]]] = []
+        self._anchor: list[str] | None = None
 
     def handle_starttag(self, tag: str, attrs: Any) -> None:
         if tag in _SKIPPED:
@@ -45,18 +59,32 @@ class _Text(HTMLParser):
             self._in_title = True
         elif tag in _BLOCKS:
             self.parts.append("\n")
+        if self._skip:
+            return
+        href = dict(attrs).get("href")
+        if tag == "base" and self.base is None and href is not None:
+            self.base = href
+        elif tag == "a":
+            self._anchor = None
+            if href is not None:
+                self._anchor = []
+                self.anchors.append((href, self._anchor))
 
     def handle_endtag(self, tag: str) -> None:
         if tag in _SKIPPED and self._skip:
             self._skip -= 1
         elif tag == "title":
             self._in_title = False
+        elif tag == "a":
+            self._anchor = None
 
     def handle_data(self, data: str) -> None:
         if self._in_title:
             self.title += data
         elif not self._skip:
             self.parts.append(data)
+            if self._anchor is not None:
+                self._anchor.append(data)
 
 
 def page_text(html: str) -> tuple[str, str]:
@@ -66,6 +94,38 @@ def page_text(html: str) -> tuple[str, str]:
     parser.close()
     lines = (" ".join(line.split()) for line in "".join(parser.parts).splitlines())
     return " ".join(parser.title.split()), "\n".join(line for line in lines if line)
+
+
+def page_links(html: str, base: str) -> tuple[list[dict[str, str]], bool]:
+    """``(links, cut)`` of an HTML page read from ``base``: ``cut`` when more than ``MAX_LINKS``
+    distinct links were found."""
+    parser = _Text()
+    parser.feed(html)
+    parser.close()
+    if parser.base is not None:
+        base = _absolute(base, parser.base) or base
+    links: dict[str, str] = {}
+    for href, parts in parser.anchors:
+        url = _absolute(base, href)
+        if url is None or url in links:
+            continue
+        if len(links) == MAX_LINKS:
+            return [{"text": t, "url": u} for u, t in links.items()], True
+        links[url] = " ".join("".join(parts).split())[:MAX_LINK_TEXT]
+    return [{"text": t, "url": u} for u, t in links.items()], False
+
+
+def _absolute(base: str, href: str) -> str | None:
+    """``href`` resolved against ``base`` without its fragment, or ``None`` when it is not an
+    http(s) URL, is longer than ``MAX_LINK_URL`` or does not parse."""
+    try:
+        url = urldefrag(urljoin(base, href.strip())).url
+        scheme = urlsplit(url).scheme
+    except ValueError:
+        return None
+    if scheme not in ("http", "https") or len(url) > MAX_LINK_URL:
+        return None
+    return url
 
 
 def fetch(given: dict[str, Any]) -> dict[str, Any]:

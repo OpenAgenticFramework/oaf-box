@@ -139,7 +139,10 @@ def fetch(given: dict[str, Any]) -> dict[str, Any]:
     kind = answer.headers.get("content-type", "").split(";")[0].strip().lower()
     body = text(answer.body)
     title = ""
+    links: list[dict[str, str]] = []
+    links_cut = False
     if kind in ("text/html", "application/xhtml+xml") or (not kind and "<html" in body[:2048]):
+        links, links_cut = page_links(body, answer.url or str(given["url"]))
         title, body = page_text(body)
     elif not (kind.startswith("text/") or kind.endswith(("json", "xml"))):
         raise Failure("tool.output_invalid", "the page is not text")
@@ -151,7 +154,8 @@ def fetch(given: dict[str, Any]) -> dict[str, Any]:
         "content_type": kind,
         "title": title,
         "text": shown + _cut_note(len(shown), len(body), answer.truncated) if cut else shown,
-        "truncated": cut,
+        "links": links,
+        "truncated": cut or links_cut,
     }
 
 

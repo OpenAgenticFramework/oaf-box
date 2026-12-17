@@ -1,6 +1,6 @@
 {
   "name": "oaf/assistant",
-  "version": "0.21.2",
+  "version": "0.21.3",
   "manifest_schema_version": 1,
   "min_platform_version": "0.1.0",
   "runtime": "python",
@@ -2279,15 +2279,14 @@
     {
       "name": "recipes.find",
       "description": "Searches the platform's recipes with a task in plain words, such as \"read an RSS feed in a workflow\", \"produce a downloadable CSV\" or \"run something every hour\". Each recipe answered names the node kinds and tools to combine, the steps in order, the limits (what does not work, and why), each kind's own description and a minimal example graph, best first. index lists every recipe, so an empty items means only that these words matched none: search again with other words, or read node_kinds.list. Call it before you build a workflow, or give an agent something, you have not built in this conversation, and follow the recipe's steps and limits.",
-      "schema_version": 1,
+      "schema_version": 2,
       "input_schema": {
         "type": "object",
         "properties": {
           "q": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 200,
-            "description": "The task in plain words, in any language."
+            "description": "The task in plain words, in any language, as long as it needs to be."
           },
           "limit": {
             "type": "integer",

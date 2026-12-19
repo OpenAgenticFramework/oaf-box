@@ -21,7 +21,16 @@ with ``content-type: application/json`` unless the input sets a content type.
 import json
 from typing import Any
 
-from ._route import Failure, connection_route, free_route, get_following, send, split_url, text
+from ._route import (
+    Asking,
+    Failure,
+    connection_route,
+    free_route,
+    get_following,
+    send,
+    split_url,
+    text,
+)
 
 #: The most of a response body returned.
 MAX_BODY_BYTES = 1024 * 1024
@@ -44,16 +53,19 @@ KEPT_HEADERS = (
 )
 
 
-def _target(given: dict[str, Any]) -> tuple[str, str]:
+def _target(given: dict[str, Any]) -> tuple[str, str, str | None]:
+    """``(base, path_and_query, host)``: ``host`` is the site a URL names, ``None`` on a
+    connection path."""
     url, path = given.get("url"), given.get("path")
     if (url is None) == (path is None):
         raise Failure("tool.input_invalid", "give exactly one of url and path")
     if url is not None:
         host, rest = split_url(str(url))
-        return free_route(host), rest
+        base, host = free_route(host)
+        return base, rest, host
     if not str(path).startswith("/") or "://" in str(path):
         raise Failure("tool.input_invalid", "the path is relative to the connection, from /")
-    return connection_route(TEMPLATE), str(path)
+    return connection_route(TEMPLATE), str(path), None
 
 
 def _headers(given: dict[str, Any]) -> dict[str, str]:
@@ -84,9 +96,16 @@ def _call(given: dict[str, Any], method: str) -> dict[str, Any]:
     if method == "GET" and given.get("url") is not None and given.get("path") is None:
         answer = get_following(str(given["url"]), headers=headers, max_bytes=MAX_BODY_BYTES)
     else:
-        base, rest = _target(given)
+        base, rest, host = _target(given)
         data = _payload(given, headers)
-        answer = send(base, method, rest, headers=headers, body=data, max_bytes=MAX_BODY_BYTES)
+        if host is None:
+            answer = send(base, method, rest, headers=headers, body=data, max_bytes=MAX_BODY_BYTES)
+        else:
+            # A site: sent again, body and all, while the person is asked about it. The broker
+            # sent nothing upstream for a "pending", so this repeats no effect.
+            answer, _ = Asking().send(
+                base, host, method, rest, headers=headers, body=data, max_bytes=MAX_BODY_BYTES
+            )
     broker = answer.broker_code()
     if broker is not None:
         raise Failure(broker, f"the broker refused the request (HTTP {answer.status})")

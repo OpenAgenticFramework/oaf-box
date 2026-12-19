@@ -62,6 +62,11 @@ class FakeBroker:
         self.url = ""
         #: Mail routes by name: ``(template, handler)``; the handler answers the four requests.
         self.mail: dict[str, tuple[str, Any]] = {}
+        #: OpenAgenticFramework#55: how many more requests on a route the broker answers
+        #: ``409 broker.host_access_pending`` (the person has not answered yet), and the routes
+        #: whose site the person denied (``403 broker.host_denied``).
+        self.pending: dict[str, int] = {}
+        self.denied: set[str] = set()
 
     def route(self, name: str, answers: Iterable[Answer]) -> None:
         self.routes.setdefault(name, []).extend(answers)
@@ -79,6 +84,11 @@ class FakeBroker:
         self.seen.append(Seen(method, route, "/" + rest, parts.query, dict(headers), body))
         if headers.get("authorization") != f"Bearer {self.token}":
             return _broker(401, "broker.token_invalid")
+        if self.pending.get(route, 0) > 0:
+            self.pending[route] -= 1
+            return _broker(409, "broker.host_access_pending")
+        if route in self.denied:
+            return _broker(403, "broker.host_denied")
         if route in self.mail:
             template, handler = self.mail[route]
             return handler.answer(template, method, "/" + rest, parts.query, body)  # type: ignore[no-any-return]

@@ -29,6 +29,18 @@ is not on the list is ``tool.redirect_refused`` and never contacted. One call ha
 all, every hop included.
 Every failure a tool means is a ``Failure`` naming a catalogued code; the message is fixed text
 plus an HTTP status, never anything the upstream wrote.
+
+**Sites the run has not listed** (OpenAgenticFramework#55). Under the workspace's ``ask`` and
+``any_public`` modes the box is given one more route, ``free.*`` (``WILDCARD_ROUTE``). A host with
+no ``free.<host>`` route of its own is then sent on the wildcard's base with the host written in
+its place, ``.../c/free.<host>``, and the **broker** decides: under ``any_public`` it sends any
+public host, under ``ask`` it asks the person. While the person has not answered the broker says
+``409 broker.host_access_pending``; ``Asking`` sends the same request again every ``RESEND_S``
+seconds until anything else comes back, each try with its own ``TIMEOUT_S``, and the whole wait of
+one call bounded by ``HOST_WAIT_S``. ``403 broker.host_denied``, or no answer in time, is
+``tool.host_denied``. Only on this path is a host normalised (lowercase, no trailing dot, IDNA
+ASCII), as the broker asks M09 only with a host in that form. Without the wildcard
+(``listed_only`` and ``none``) nothing here differs from before.
 """
 
 import dataclasses
@@ -57,6 +69,15 @@ REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _READ_CHUNK = 64 * 1024
 #: The most of a response body a tool reads.
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+#: The route a host without its own route is sent through, under ``ask`` and ``any_public``.
+WILDCARD_ROUTE = "free.*"
+#: How long to wait before sending a request again that the broker answered "pending".
+RESEND_S = 2.0
+#: The longest one call waits for a person's answer: the card's own deadline (ten minutes, M09)
+#: and a minute for M09 and the broker to act on it. ``oaf_box.library.routes`` holds the same.
+HOST_WAIT_S = 660.0
+HOST_PENDING = "broker.host_access_pending"
+HOST_DENIED = "broker.host_denied"
 
 _OUTSIDE = re.compile(r"[^A-Z0-9]")
 _BROKER_CODE = re.compile(r"^broker\.[a-z_]{1,64}$")
@@ -96,15 +117,59 @@ def address_literal(host: str) -> bool:
     return ":" in host or host.rsplit(".", 1)[-1][:1].isdigit()
 
 
-def free_route(host: str) -> str:
-    """The base URL of the credential-free route for ``host``, or ``tool.host_not_allowed`` naming
-    the host when the agent does not allow it. The route's full name must be ``free.<host>``."""
-    if _HOST.fullmatch(host) is None:
-        raise Failure("tool.input_invalid", "the URL's host is not a plain DNS name")
+def _listed(host: str) -> str | None:
+    """The base URL of ``host``'s own ``free.<host>`` route, when the run has it."""
     base = _given().get(env_name(FREE_ROUTE_PREFIX + host))
     if base is None or route_name(base) != FREE_ROUTE_PREFIX + host:
-        raise Failure("tool.host_not_allowed", f"{host} is not one of this agent's allowed hosts")
+        return None
     return base
+
+
+def _wildcard() -> str | None:
+    """The base URL of the ``free.*`` route, when the box was given it."""
+    base = _given().get(env_name(WILDCARD_ROUTE))
+    if base is None or route_name(base) != WILDCARD_ROUTE:
+        return None
+    return base
+
+
+def normal_host(host: str) -> str:
+    """``host`` as the broker asks about it: one trailing dot dropped, an international name in
+    its ASCII (IDNA) form, lowercase; ``tool.input_invalid`` when that is not a plain DNS name."""
+    name = host[:-1] if host.endswith(".") else host
+    try:
+        name = name.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        raise Failure("tool.input_invalid", "the URL's host is not a plain DNS name") from None
+    if _HOST.fullmatch(name) is None or address_literal(name):
+        raise Failure("tool.input_invalid", "the URL's host is not a plain DNS name")
+    return name
+
+
+def free_route(host: str) -> tuple[str, str]:
+    """``(base, host)``: the base URL of the credential-free route for ``host`` and the host it
+    reaches. Without the wildcard route, ``host``'s own ``free.<host>`` route, or
+    ``tool.host_not_allowed`` naming the host when the agent does not allow it. With it, a host
+    with no route of its own is normalised (``normal_host``) and sent on the wildcard's base as
+    ``free.<host>``, for the broker to decide."""
+    wildcard = _wildcard()
+    if wildcard is None:
+        if _HOST.fullmatch(host) is None:
+            raise Failure("tool.input_invalid", "the URL's host is not a plain DNS name")
+        base = _listed(host)
+        if base is None:
+            raise Failure(
+                "tool.host_not_allowed", f"{host} is not one of this agent's allowed hosts"
+            )
+        return base, host
+    base = _listed(host) if _HOST.fullmatch(host) else None
+    if base is not None:
+        return base, host
+    host = normal_host(host)
+    base = _listed(host)
+    if base is not None:
+        return base, host
+    return wildcard[: -len(WILDCARD_ROUTE)] + FREE_ROUTE_PREFIX + host, host
 
 
 def connection_route(template: str) -> str:
@@ -326,6 +391,54 @@ def _exchange(
     return Response(int(status), names, bytes(raw[:max_bytes]), len(raw) > max_bytes)
 
 
+class Asking:
+    """One call's wait for a person's answer about a site (module docstring). The wait starts at
+    the first "pending" and is shared by every request of the call, so a chain of redirects cannot
+    wait longer than one call may."""
+
+    def __init__(self) -> None:
+        self._until: float | None = None
+
+    def send(
+        self,
+        base: str,
+        host: str,
+        method: str,
+        path_and_query: str,
+        *,
+        headers: dict[str, str] | None = None,
+        body: bytes | None = None,
+        max_bytes: int = MAX_RESPONSE_BYTES,
+        deadline: float | None = None,
+    ) -> tuple[Response, float | None]:
+        """``send`` on a credential-free route, sent again while the broker says the person has
+        not answered; the answer and the deadline the last try had (a try after a wait gets
+        ``TIMEOUT_S`` of its own). ``tool.host_denied`` when the person said no or did not
+        answer in time."""
+        while True:
+            answer = send(
+                base,
+                method,
+                path_and_query,
+                headers=headers,
+                body=body,
+                max_bytes=max_bytes,
+                deadline=deadline,
+            )
+            code = answer.broker_code()
+            if code == HOST_DENIED:
+                raise Failure("tool.host_denied", f"{host} was not allowed for this run")
+            if code != HOST_PENDING:
+                return answer, deadline
+            now = time.monotonic()
+            if self._until is None:
+                self._until = now + HOST_WAIT_S
+            if now + RESEND_S > self._until:
+                raise Failure("tool.host_denied", f"no answer about {host} came in time")
+            time.sleep(RESEND_S)
+            deadline = time.monotonic() + TIMEOUT_S
+
+
 def get_following(
     url: str, *, headers: dict[str, str] | None = None, max_bytes: int = MAX_RESPONSE_BYTES
 ) -> Response:
@@ -334,14 +447,19 @@ def get_following(
     must pass ``split_url`` and ``free_route`` exactly as a URL in the input does; otherwise, or on
     a sixth redirect, ``tool.redirect_refused``, and that hop is never contacted. Every hop is a
     ``GET`` with no body; the input's headers go only to the first host. The whole call shares one
-    ``TIMEOUT_S`` deadline. A redirect with no ``Location`` is returned as the answer. The answer's
-    ``url`` is the URL of the hop that gave it."""
-    deadline = time.monotonic() + TIMEOUT_S
+    ``TIMEOUT_S`` deadline, which starts again after a wait for a person's answer (``Asking``,
+    which the call's hops share). With the wildcard route a hop to a host the run has not listed
+    goes to the broker like a first request. A redirect with no ``Location`` is returned as the
+    answer. The answer's ``url`` is the URL of the hop that gave it."""
+    deadline: float | None = time.monotonic() + TIMEOUT_S
     first, rest = split_url(url)
-    base, current, host = free_route(first), url, first
+    base, first = free_route(first)
+    current, host, asking = url, first, Asking()
     sent = dict(headers or {})
     for hop in range(MAX_REDIRECTS + 1):
-        answer = send(base, "GET", rest, headers=sent, max_bytes=max_bytes, deadline=deadline)
+        answer, deadline = asking.send(
+            base, host, "GET", rest, headers=sent, max_bytes=max_bytes, deadline=deadline
+        )
         location = answer.headers.get("location")
         if answer.status not in REDIRECT_STATUSES or not location:
             return dataclasses.replace(answer, url=current)
@@ -350,7 +468,7 @@ def get_following(
         try:
             target = urllib.parse.urljoin(current, location.strip())
             host, rest = split_url(target)
-            base = free_route(host)
+            base, host = free_route(host)
         except (Failure, ValueError):
             raise Failure(
                 "tool.redirect_refused",

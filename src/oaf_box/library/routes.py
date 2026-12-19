@@ -9,20 +9,30 @@ tool as one environment variable, ``OAF_ROUTE_<NAME>=http://broker:<port>/c/<rou
 (``conn_1a2b.github_api`` is ``OAF_ROUTE_CONN_1A2B_GITHUB_API``). A tool is given **only its own
 routes**, and ``OAF_BROKER_TOKEN`` only when it has at least one: never the run token, never another
 tool's route, never the box's own environment.
+
+Under the workspace's ``ask`` and ``any_public`` web access modes a run has one more route,
+``free.*`` (``web_access_routes``; OpenAgenticFramework#55): the web tools send a host with no
+``free.<host>`` route of their own through it, and the broker decides. The runner tells the box the
+run's mode in ``OAF_WEB_ACCESS`` (``WEB_ACCESS_ENV``); whoever builds the run's routes adds these.
 """
 
 import re
 from collections.abc import Iterable, Mapping
 
 from oaf_kernel.contracts.m07_engines import BoxRoute
+from oaf_kernel.contracts.m10_runner import FREE_WILDCARD_ROUTE
 
 __all__ = [
     "BROKER_TOKEN_ENV",
     "FREE_ROUTE_PREFIX",
+    "FREE_WILDCARD_ROUTE",
+    "HOST_WAIT_S",
     "ROUTE_ENV_PREFIX",
+    "WEB_ACCESS_ENV",
     "credential_free_route",
     "route_env_name",
     "routes_from_spec",
+    "web_access_routes",
 ]
 
 ROUTE_ENV_PREFIX = "OAF_ROUTE_"
@@ -31,6 +41,14 @@ BROKER_TOKEN_ENV = "OAF_BROKER_TOKEN"
 #: A credential-free route's name is this prefix and the host (worker ruling, oaf-box#3).
 FREE_ROUTE_PREFIX = "free."
 _OUTSIDE = re.compile(r"[^A-Z0-9]")
+#: Where the runner writes the run's web access mode (M09 ``WebAccessMode``) in the box.
+WEB_ACCESS_ENV = "OAF_WEB_ACCESS"
+#: The modes under which a run has the ``free.*`` route.
+_WILDCARD_MODES = frozenset({"ask", "any_public"})
+#: The longest a web tool's call waits for a person's answer about a site: the card's deadline
+#: (``HOST_ACCESS_DEADLINE_S``, ten minutes) and a minute for M09 and the broker to act on it. The
+#: built-in tools hold the same value (``oaf_box.builtin._route.HOST_WAIT_S``; they import nothing).
+HOST_WAIT_S = 660.0
 
 
 def credential_free_route(host: str) -> str:
@@ -38,6 +56,15 @@ def credential_free_route(host: str) -> str:
     if not host or host != host.lower():
         raise ValueError("a host is a lowercase DNS name")
     return FREE_ROUTE_PREFIX + host
+
+
+def web_access_routes(mode: str | None, broker_url: str) -> dict[str, str]:
+    """The routes a run's web access ``mode`` adds: ``free.*`` on ``<broker>/c/free.*`` under
+    ``ask`` and ``any_public``, nothing under any other value (``listed_only``, ``none``, none at
+    all, or one this box does not know, which fails closed)."""
+    if mode not in _WILDCARD_MODES:
+        return {}
+    return {FREE_WILDCARD_ROUTE: f"{broker_url.rstrip('/')}/c/{FREE_WILDCARD_ROUTE}"}
 
 
 def route_env_name(route: str) -> str:

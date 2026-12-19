@@ -18,12 +18,13 @@ no child is given it. Each call takes a **lease** here instead:
   the broker.
 * The proxy forwards a request only if it carries a **live** lease token in ``Authorization:
   Bearer`` or ``x-api-key`` (the two headers the broker reads a token from). The route must belong
-  to **that** lease, and the path must hold no dot segment, however it is percent-encoded. It then
-  puts the lease's broker token in place of the lease token, sends the request to the route's real
-  base URL, and streams the answer back (the broker's transfer coding undone). The broker strips
-  the token from what it answers. Anything else is refused here with the kernel's error body
-  (``broker.token_invalid`` 401, ``broker.destination_not_bound`` 403, ``broker.path_refused`` or
-  ``broker.request_form_refused`` 400) and never forwarded.
+  to **that** lease (one on ``free.*`` holds every ``free.<host>`` of a plain host name, and never
+  ``free.*`` itself; OpenAgenticFramework#55), and the path must hold no dot segment, however it is
+  percent-encoded. It then puts the lease's broker token in place of the lease token, sends the
+  request to the route's real base URL, and streams the answer back (the broker's transfer coding
+  undone). The broker strips the token from what it answers. Anything else is refused here with the
+  kernel's error body (``broker.token_invalid`` 401, ``broker.destination_not_bound`` 403,
+  ``broker.path_refused`` or ``broker.request_form_refused`` 400) and never forwarded.
 * The lease ends with the ``with`` block, whether the call finished, failed or was killed. A lease
   token is refused from then on.
 
@@ -68,6 +69,11 @@ __all__ = ["BrokerProxy", "origin_of"]
 
 #: The path prefix of every route, here as at the broker (M10 ``/c/<route>``).
 ROUTE_PREFIX = "/c/"
+#: A credential-free route's prefix, and the route that stands for every such host.
+_FREE = "free."
+_WILDCARD = "free.*"
+_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_HOST = re.compile(rf"^(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})+$")
 #: How long the proxy waits on the broker's socket: generous, the call's own timeout ends the call.
 _UPSTREAM_TIMEOUT_S = 600.0
 #: Chunked bodies held in memory at one time (each up to MAX_CHUNKED_BYTES).
@@ -209,7 +215,7 @@ class BrokerProxy:
         self, handler: "_Handler", grant: _Grant, token: str, headers: list[tuple[str, str]]
     ) -> None:
         route, rest = _split_target(handler.path)
-        base = grant.routes.get(route)
+        base = _base_for(grant.routes, route)
         if base is None:
             raise _Refusal(403, "broker.destination_not_bound")
         sent = _swapped(headers, token, grant.broker_token.get_secret_value())
@@ -400,6 +406,23 @@ def _swapped(
         else:
             out.append((name, value))
     return out
+
+
+def _base_for(routes: Mapping[str, str], route: str) -> str | None:
+    """The real base URL ``route`` is forwarded to under a lease on ``routes``: its own, or for a
+    ``free.<host>`` (a plain lowercase DNS name) under a lease on ``free.*``, the wildcard's base
+    with that name in its place (OpenAgenticFramework#55). ``free.*`` itself names no site and is
+    reached by nobody; ``None`` for anything else."""
+    if route == _WILDCARD:
+        return None
+    base = routes.get(route)
+    if base is not None:
+        return base
+    wildcard = routes.get(_WILDCARD)
+    host = route[len(_FREE) :] if route.startswith(_FREE) else ""
+    if wildcard is None or _HOST.fullmatch(host) is None or host.rsplit(".", 1)[-1][:1].isdigit():
+        return None
+    return wildcard[: -len(_WILDCARD)] + route
 
 
 def _split_target(target: str) -> tuple[str, str]:

@@ -44,6 +44,7 @@ from oaf_box.coderunner.helper import (
     CODE_SIDE_MESSAGES,
     CODE_UID,
     ERROR_KINDS,
+    EXCEPTION_TYPE_NAMES,
     MAX_ANSWER_FRAME_BYTES,
     MAX_FILE_BYTES,
     MAX_FRAME_BYTES,
@@ -55,6 +56,7 @@ from oaf_box.coderunner.helper import (
     ChannelClosed,
     ChannelSecretMissing,
     FrameTooLarge,
+    is_exception_type,
     new_nonce,
     proof,
     proof_matches,
@@ -99,13 +101,16 @@ class ChannelRefused(Exception):
 @dataclass(frozen=True)
 class Outcome:
     """An invocation's end: ``value`` on success, otherwise ``kind`` (``ERROR_KINDS``, or
-    ``channel_refused`` / ``unreachable``) and the code's ``traceback``; ``log`` is its prints."""
+    ``channel_refused`` / ``unreachable``) and the code's ``traceback``; ``log`` is its prints;
+    ``exception_type`` the class name of what a ``code_error`` raised, when the code side sent one
+    in ``EXCEPTION_TYPE_NAMES``."""
 
     value: Any = None
     kind: str | None = None
     traceback: str = ""
     log: str = ""
     reason: str | None = None
+    exception_type: str | None = None
 
 
 def open_beneath(root: Path, relative: str, max_bytes: int) -> bytes:
@@ -348,14 +353,26 @@ def _result(message: dict[str, Any]) -> Outcome:
     return Outcome(value=message["value"], log=log)
 
 
+_ERROR_FIELDS = frozenset({"type", "kind", "traceback", "log"})
+
+
 def _failure(message: dict[str, Any]) -> Outcome:
-    """``error`` ``{kind, traceback, log}``: exactly those fields, a known kind, bounded text."""
-    if set(message) != {"type", "kind", "traceback", "log"}:
+    """``error`` ``{kind, traceback, log}``: exactly those fields, a known kind, bounded text; a
+    ``code_error`` may add ``exception_type``, which must pass ``is_exception_type``. The code
+    side can send any name, so one not in ``EXCEPTION_TYPE_NAMES`` (a class the code built, under a
+    name that may be a secret) is dropped, and the error is a code error without it."""
+    if set(message) not in (_ERROR_FIELDS, _ERROR_FIELDS | {"exception_type"}):
         raise ChannelRefused("message_fields")
     if message["kind"] not in ERROR_KINDS:
         raise ChannelRefused("error_kind_not_allowed")
+    raised = message.get("exception_type")
+    if "exception_type" in message and (
+        message["kind"] != "code_error" or not is_exception_type(raised)
+    ):
+        raise ChannelRefused("exception_type_invalid")
     return Outcome(
         kind=str(message["kind"]),
         traceback=_text(message, "traceback", MAX_TRACEBACK_BYTES),
         log=_text(message, "log", MAX_LOG_BYTES + 64),
+        exception_type=raised if raised in EXCEPTION_TYPE_NAMES else None,
     )

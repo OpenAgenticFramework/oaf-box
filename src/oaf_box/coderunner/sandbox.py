@@ -12,7 +12,9 @@ a socket pair to the code runner. This module then:
 2. makes ``import oaf`` the helper bound to this channel;
 3. runs the code and calls ``run(item)`` (``per_item``: a dict, a list of dicts or ``None``) or
    ``run(items)`` (``all_items``: a list of dicts);
-4. sends ``result`` ``{value, log}`` or ``error`` ``{kind, traceback, log}`` and exits.
+4. sends ``result`` ``{value, log}`` or ``error`` ``{kind, traceback, log}`` and exits. A
+   ``code_error`` the code raised also carries ``exception_type``, the name of the exception's
+   class or of its first built-in or standard-library base (``exception_type``), never its message.
 
 ``print`` goes to the node's log, bounded (``MAX_LOG_BYTES``). A result larger than the 10 MB output
 rule is ``output_too_large``. "Cannot create a process or thread" anywhere in the failure is
@@ -31,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from oaf_box.coderunner.helper import (
+    KNOWN_EXCEPTION_TYPES,
     MAX_ANSWER_FRAME_BYTES,
     MAX_LOG_BYTES,
     MAX_OUTPUT_BYTES,
@@ -41,7 +44,7 @@ from oaf_box.coderunner.helper import (
     send_message,
 )
 
-__all__ = ["CODE_FILENAME", "limits", "main", "process_limit_hit"]
+__all__ = ["CODE_FILENAME", "exception_type", "limits", "main", "process_limit_hit"]
 
 CODE_FILENAME = "<code node>"
 
@@ -108,6 +111,21 @@ def process_limit_hit(failure: BaseException) -> bool:
     return False
 
 
+def exception_type(failure: BaseException) -> str | None:
+    """The name of ``failure``'s class, or of its first base, in ``KNOWN_EXCEPTION_TYPES``
+    (``KeyError``, ``json.decoder.JSONDecodeError``): a class the code defines, under whatever
+    name, is named by the built-in it derives from (``class ParseError(ValueError)`` is
+    ``ValueError``). Only the class is read: never the message, the arguments or the traceback."""
+    try:
+        for cls in type(failure).__mro__:
+            name = KNOWN_EXCEPTION_TYPES.get(cls)
+            if name is not None:
+                return name
+    except Exception:  # noqa: BLE001 - a class the code built to fail here is named by nothing
+        return None
+    return None
+
+
 def _check(value: Any, mode: str) -> str | None:
     """Why ``value`` is not what ``run`` must return, or ``None``."""
     if mode == "all_items":
@@ -130,16 +148,25 @@ def _run(job: dict[str, Any], log: _Log) -> dict[str, Any]:
             return {"type": "error", "kind": "code_error", "traceback": "the code defines no run()"}
         value = run(job["input"])
     except BaseException as failure:  # noqa: BLE001 - every failure of user code is the node's
+        raised = exception_type(failure)
         if isinstance(failure, SystemExit | KeyboardInterrupt) and not isinstance(
             failure, Exception
         ):
             failure = RuntimeError(f"the code raised {type(failure).__name__}")
-        kind = "process_limit" if process_limit_hit(failure) else "code_error"
-        return {
+        if process_limit_hit(failure):
+            return {
+                "type": "error",
+                "kind": "process_limit",
+                "traceback": _bounded(traceback.format_exc(limit=20)),
+            }
+        error = {
             "type": "error",
-            "kind": kind,
+            "kind": "code_error",
             "traceback": _bounded(traceback.format_exc(limit=20)),
         }
+        if raised is not None:
+            error["exception_type"] = raised
+        return error
     wrong = _check(value, job["mode"])
     if wrong is not None:
         return {"type": "error", "kind": "code_error", "traceback": wrong}

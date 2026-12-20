@@ -101,15 +101,63 @@ def test_the_wait_is_bounded(script: Script, monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_one_call_shares_one_wait(script: Script, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two requests of one call (a redirect's hops) wait out one budget between them."""
-    monkeypatch.setattr(_route, "HOST_WAIT_S", 0.4)
+    """Two requests of one call (a redirect's hops) wait out one budget between them: the second
+    gets only what the first left, not a fresh one."""
+    monkeypatch.setattr(_route, "HOST_WAIT_S", 0.6)
     asking = Asking()
     base = f"{script.url}/c/free.news.example.org"
-    script.answers = [(409, _PENDING)] * 5 + [(200, b"one")]
+    script.answers = [(409, _PENDING)] * 8 + [(200, b"one")]
     asking.send(base, "news.example.org", "GET", "/")
-    script.answers = [(409, _PENDING)]
+    # Six more pendings fit in a fresh 0.6 s budget, not in what is left of this one.
+    script.answers = [(409, _PENDING)] * 6 + [(200, b"two")]
     with pytest.raises(Failure, match="came in time"):
         asking.send(base, "news.example.org", "GET", "/")
+
+
+def test_a_fresh_call_has_a_fresh_wait(script: Script, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The control for the test above: the same second request on its own goes through."""
+    monkeypatch.setattr(_route, "HOST_WAIT_S", 0.6)
+    script.answers = [(409, _PENDING)] * 6 + [(200, b"two")]
+    answer, _ = Asking().send(
+        f"{script.url}/c/free.news.example.org", "news.example.org", "GET", "/"
+    )
+    assert answer.body == b"two"
+
+
+_UNREACHABLE = b'{"error": {"code": "broker.upstream_unreachable", "message": "x"}}'
+
+
+def test_a_lost_ask_while_waiting_is_sent_again(script: Script) -> None:
+    """The broker answers ``upstream_unreachable`` when its ask to M09 fails; once the call is
+    waiting, a few of those in a row are resent, so one lost ask does not end a ten minute wait."""
+    script.answers = [(409, _PENDING), (502, _UNREACHABLE), (502, _UNREACHABLE), (200, b"ok")]
+    answer, _ = _send(script)
+    assert answer.body == b"ok"
+
+
+def test_an_unreachable_site_is_still_an_answer(script: Script) -> None:
+    """Before any wait, and after ``LOST_ASKS`` in a row, ``upstream_unreachable`` is the answer."""
+    script.answers = [(502, _UNREACHABLE), (200, b"never")]
+    answer, _ = _send(script)
+    assert answer.broker_code() == "broker.upstream_unreachable"
+    script.answers = [(409, _PENDING)] + [(502, _UNREACHABLE)] * (_route.LOST_ASKS + 1)
+    script.answers.append((200, b"never"))
+    script.seen.clear()
+    answer, _ = _send(script)
+    assert answer.broker_code() == "broker.upstream_unreachable"
+    assert len(script.seen) == 1 + _route.LOST_ASKS + 1
+
+
+def test_a_listed_site_never_waits(script: Script, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A site's own 409 or 403 body naming the broker's codes is not the broker asking: on the
+    host's own route the answer comes back at once, as before."""
+    monkeypatch.setenv("OAF_ROUTE_FREE_NEWS_EXAMPLE_ORG", f"{script.url}/c/free.news.example.org")
+    monkeypatch.setenv("OAF_ROUTE_FREE__", f"{script.url}/c/free.*")
+    for status, body in ((409, _PENDING), (403, _DENIED)):
+        script.answers = [(status, body), (200, b"never")]
+        script.seen.clear()
+        answer, _ = _send(script)
+        assert answer.status == status and len(script.seen) == 1
 
 
 def test_each_resend_gets_its_own_timeout(script: Script) -> None:
@@ -161,7 +209,18 @@ def test_with_the_wildcard_a_host_is_normalised_into_the_route(
         "http://broker:8080/c/free.xn--bcher-kva.example",
         "xn--bcher-kva.example",
     )
-    for host in ("", ".", "a..b", "localhost", "10.0.0.1", "x" * 64 + ".example"):
+    for host in (
+        "",
+        ".",
+        "a..b",
+        "localhost",
+        "10.0.0.1",
+        "x" * 64 + ".example",
+        # IDNA 2003 maps these to another name (strasse.de is not straße.de): refused, so the
+        # site asked about is always the site the URL names.
+        "straße.de",
+        "ﬀ.example",
+    ):
         with pytest.raises(Failure) as failed:
             free_route(host)
         assert failed.value.oaf_error_code == "tool.input_invalid", host

@@ -17,6 +17,7 @@ from tests.builtin.upstream import SITE
 WILDCARD = "free.*"
 NEWS = "free.news.example.org"
 WEB_TOOLS = ("web.fetch", "rss.read", "http.get", "http.request")
+READ_TOOLS = ("web.fetch", "rss.read", "http.get")
 _PAGE = Answer(
     "GET",
     "/story",
@@ -77,16 +78,15 @@ async def test_web_fetch_waits_while_the_person_is_asked(asking_box: Box) -> Non
     assert [s.route for s in asking_box.broker.seen] == [NEWS, NEWS]
 
 
-async def test_http_request_resends_the_same_body_while_pending(asking_box: Box) -> None:
-    asking_box.broker.pending[NEWS] = 1
+async def test_http_request_never_sends_to_a_site_the_run_has_not_listed(asking_box: Box) -> None:
+    """The broker sends only ``GET`` on a credential-free route, so a write to a new site is
+    refused in the box, as before, and nobody is asked about a request that could never go."""
     result = await asking_box.call("http.request", _call_for("http.request"))
-    assert result.output is not None and result.output["status"] == 201, result.error
-    first, second = asking_box.broker.seen
-    assert (first.method, first.path, first.body) == (second.method, second.path, second.body)
-    assert first.body == b'{"a":1}'
+    assert result.error is not None and result.error.code == "tool.host_not_allowed"
+    assert not asking_box.broker.seen
 
 
-@pytest.mark.parametrize("tool", WEB_TOOLS)
+@pytest.mark.parametrize("tool", READ_TOOLS)
 async def test_a_denied_site_is_tool_host_denied(asking_box: Box, tool: str) -> None:
     asking_box.broker.denied.add(NEWS)
     result = await asking_box.call(tool, _call_for(tool))
@@ -159,3 +159,12 @@ async def test_a_tool_given_the_wildcard_waits_longer_than_one_without(asking_bo
     given = runner._route_env(runner._tools[("web.fetch", 2)])
     assert "OAF_ROUTE_FREE__" in given
     assert runner._call_timeout(given) > runner._call_timeout({})
+
+
+async def test_a_wait_is_not_cut_by_the_calls_own_timeout(asking_box: Box) -> None:
+    """The longer timeout is applied where the tool's process is started: a call held two
+    seconds by a person's answer outlives a one second ``timeout_s``."""
+    asking_box.runner._timeout_s = 1.0
+    asking_box.broker.pending[NEWS] = 1
+    result = await asking_box.call("web.fetch", {"url": "https://news.example.org/story"})
+    assert result.output is not None, result.error

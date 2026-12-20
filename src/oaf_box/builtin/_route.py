@@ -76,8 +76,12 @@ RESEND_S = 2.0
 #: The longest one call waits for a person's answer: the card's own deadline (ten minutes, M09)
 #: and a minute for M09 and the broker to act on it. ``oaf_box.library.routes`` holds the same.
 HOST_WAIT_S = 660.0
+#: Once a call is waiting, how many ``broker.upstream_unreachable`` in a row are sent again: the
+#: broker answers that when its ask to M09 failed, and one lost ask must not end the wait.
+LOST_ASKS = 3
 HOST_PENDING = "broker.host_access_pending"
 HOST_DENIED = "broker.host_denied"
+_UNREACHABLE = "broker.upstream_unreachable"
 
 _OUTSIDE = re.compile(r"[^A-Z0-9]")
 _BROKER_CODE = re.compile(r"^broker\.[a-z_]{1,64}$")
@@ -133,16 +137,31 @@ def _wildcard() -> str | None:
     return base
 
 
+def has_own_route(host: str) -> bool:
+    """Whether the run has ``host``'s own ``free.<host>`` route (a listed host)."""
+    return _listed(host) is not None
+
+
 def normal_host(host: str) -> str:
     """``host`` as the broker asks about it: one trailing dot dropped, an international name in
-    its ASCII (IDNA) form, lowercase; ``tool.input_invalid`` when that is not a plain DNS name."""
-    name = host[:-1] if host.endswith(".") else host
+    its ASCII (IDNA) form, lowercase; ``tool.input_invalid`` when that is not a plain DNS name, or
+    when the IDNA mapping would turn a label into another name (``straße`` into ``strasse``), so
+    the site asked about is always the one the URL names."""
+    invalid = Failure("tool.input_invalid", "the URL's host is not a plain DNS name")
+    given = (host[:-1] if host.endswith(".") else host).lower()
     try:
-        name = name.encode("idna").decode("ascii").lower()
+        name = given.encode("idna").decode("ascii").lower()
+        back = name.encode("ascii").decode("idna")
     except UnicodeError:
-        raise Failure("tool.input_invalid", "the URL's host is not a plain DNS name") from None
+        raise invalid from None
+    labels = given.split(".")
+    if len(labels) != len(back.split(".")) or any(
+        not mine.isascii() and mine != theirs
+        for mine, theirs in zip(labels, back.split("."), strict=True)
+    ):
+        raise invalid
     if _HOST.fullmatch(name) is None or address_literal(name):
-        raise Failure("tool.input_invalid", "the URL's host is not a plain DNS name")
+        raise invalid
     return name
 
 
@@ -414,7 +433,20 @@ class Asking:
         """``send`` on a credential-free route, sent again while the broker says the person has
         not answered; the answer and the deadline the last try had (a try after a wait gets
         ``TIMEOUT_S`` of its own). ``tool.host_denied`` when the person said no or did not
-        answer in time."""
+        answer in time. Only a request on the wildcard's base waits: on a host's own route the
+        broker never asks, so a 409 or 403 there is the site's answer, returned as before."""
+        if base == _listed(host):
+            answer = send(
+                base,
+                method,
+                path_and_query,
+                headers=headers,
+                body=body,
+                max_bytes=max_bytes,
+                deadline=deadline,
+            )
+            return answer, deadline
+        lost = 0
         while True:
             answer = send(
                 base,
@@ -428,8 +460,12 @@ class Asking:
             code = answer.broker_code()
             if code == HOST_DENIED:
                 raise Failure("tool.host_denied", f"{host} was not allowed for this run")
-            if code != HOST_PENDING:
+            if code == _UNREACHABLE and self._until is not None and lost < LOST_ASKS:
+                lost += 1
+            elif code != HOST_PENDING:
                 return answer, deadline
+            else:
+                lost = 0
             now = time.monotonic()
             if self._until is None:
                 self._until = now + HOST_WAIT_S

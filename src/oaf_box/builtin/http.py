@@ -27,6 +27,7 @@ from ._route import (
     connection_route,
     free_route,
     get_following,
+    has_own_route,
     send,
     split_url,
     text,
@@ -62,6 +63,13 @@ def _target(given: dict[str, Any]) -> tuple[str, str, str | None]:
     if url is not None:
         host, rest = split_url(str(url))
         base, host = free_route(host)
+        if not has_own_route(host):
+            # Only ``http.request`` comes here with a URL. The broker sends nothing but ``GET`` on
+            # a credential-free route, so nobody is asked about a site for a write that could
+            # never go: refused in the box, as without the wildcard (OpenAgenticFramework#55).
+            raise Failure(
+                "tool.host_not_allowed", f"{host} is not one of this agent's allowed hosts"
+            )
         return base, rest, host
     if not str(path).startswith("/") or "://" in str(path):
         raise Failure("tool.input_invalid", "the path is relative to the connection, from /")

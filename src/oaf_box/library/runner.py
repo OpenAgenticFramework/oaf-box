@@ -115,6 +115,8 @@ from oaf_box.library.prepare import PACKAGES_DIR, BoxPlatform, PreparedPackage, 
 from oaf_box.library.routes import (
     BROKER_TOKEN_ENV,
     FREE_ROUTE_PREFIX,
+    FREE_WILDCARD_ROUTE,
+    HOST_WAIT_S,
     route_env_name,
     tool_route_env,
 )
@@ -563,7 +565,9 @@ class BoxToolRunner:
             except OSError:
                 raise _Failure("platform.internal", _INTERNAL) from None
             try:
-                raw = await asyncio.wait_for(_talk(child, request.encode()), self._timeout_s)
+                raw = await asyncio.wait_for(
+                    _talk(child, request.encode()), self._call_timeout(given_env)
+                )
             except TimeoutError:
                 raise TimeoutError("the tool call did not finish; its outcome is unknown") from None
             finally:
@@ -582,6 +586,14 @@ class BoxToolRunner:
         if not isinstance(answer, dict):
             raise _Failure("platform.internal", _INTERNAL)
         return answer
+
+    def _call_timeout(self, env: Mapping[str, str]) -> float:
+        """How long a call may take: ``timeout_s``, and ``HOST_WAIT_S`` more for a tool given the
+        ``free.*`` route, which may wait that long for a person's answer about a site
+        (OpenAgenticFramework#55) before its own work starts."""
+        if route_env_name(FREE_WILDCARD_ROUTE) in env:
+            return self._timeout_s + HOST_WAIT_S
+        return self._timeout_s
 
     def _scrub(self, value: Any) -> Any:
         """``value`` with every remembered secret masked in every string, keys included."""

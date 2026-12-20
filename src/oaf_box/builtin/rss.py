@@ -13,7 +13,7 @@ feed for an empty one. A refusal by the broker keeps its own code and names the 
 import xml.etree.ElementTree as ElementTree
 from typing import Any
 
-from ._route import Failure, free_route, send, split_url
+from ._route import Asking, Failure, free_route, split_url
 
 MAX_FEED_BYTES = 2 * 1024 * 1024
 MAX_SUMMARY_CHARS = 2000
@@ -71,7 +71,8 @@ def parse_feed(raw: bytes) -> tuple[str, list[dict[str, str]]]:
 
 def read(given: dict[str, Any]) -> dict[str, Any]:
     host, rest = split_url(str(given["url"]))
-    answer = send(free_route(host), "GET", rest, max_bytes=MAX_FEED_BYTES)
+    base, host = free_route(host)
+    answer, _ = Asking().send(base, host, "GET", rest, max_bytes=MAX_FEED_BYTES)
     broker = answer.broker_code()
     if broker is not None:
         raise Failure(broker, f"could not read the feed on {host}: {broker} (HTTP {answer.status})")

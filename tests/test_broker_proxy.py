@@ -205,6 +205,58 @@ def test_a_lease_reaches_only_its_own_routes(proxy: BrokerProxy, upstream: Upstr
     assert [s.path for s in upstream.seen] == ["/c/r.mine/x"]
 
 
+def test_a_wildcard_lease_reaches_any_free_host_by_name(
+    proxy: BrokerProxy, upstream: Upstream
+) -> None:
+    """OpenAgenticFramework#55: a lease on ``free.*`` reaches ``free.<host>`` for any plain host
+    name, on the broker, with the broker token; the broker decides the host by the run's mode."""
+    token = SecretStr(BROKER_TOKEN)
+    with proxy.lease(token, {"free.*": f"{upstream.url}/c/free.*"}) as lease:
+        assert lease.urls["free.*"] == f"{proxy.base_url}/c/free.*"
+        target = f"{proxy.base_url}/c/free.news.example.org/x?a=1"
+        assert _send(target, headers=_bearer(lease.token))[0] == 207
+    (seen,) = upstream.seen
+    assert seen.path == "/c/free.news.example.org/x?a=1"
+    assert ("Authorization", f"Bearer {BROKER_TOKEN}") in seen.headers
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "free.*",
+        "free..x",
+        "free.10.0.0.1",
+        "free.Example.com",
+        "free.example.com.",
+        "free.-x.example",
+        "free.",
+        "free.%2A",
+        "conn_1.http",
+    ],
+)
+def test_a_wildcard_lease_reaches_nothing_but_a_free_host(
+    proxy: BrokerProxy, upstream: Upstream, route: str
+) -> None:
+    token = SecretStr(BROKER_TOKEN)
+    with proxy.lease(token, {"free.*": f"{upstream.url}/c/free.*"}) as lease:
+        status, _, body = _send(f"{proxy.base_url}/c/{route}/x", headers=_bearer(lease.token))
+    assert (status, _code(body)) == (403, "broker.destination_not_bound")
+    assert upstream.seen == []
+
+
+def test_a_lease_without_the_wildcard_reaches_only_its_hosts(
+    proxy: BrokerProxy, upstream: Upstream
+) -> None:
+    token = SecretStr(BROKER_TOKEN)
+    with proxy.lease(token, {"free.a.example": f"{upstream.url}/c/free.a.example"}) as lease:
+        assert _send(f"{proxy.base_url}/c/free.a.example/x", headers=_bearer(lease.token))[0] == 207
+        status, _, body = _send(
+            f"{proxy.base_url}/c/free.b.example/x", headers=_bearer(lease.token)
+        )
+        assert (status, _code(body)) == (403, "broker.destination_not_bound")
+    assert [s.path for s in upstream.seen] == ["/c/free.a.example/x"]
+
+
 @pytest.mark.parametrize(
     "rest",
     [

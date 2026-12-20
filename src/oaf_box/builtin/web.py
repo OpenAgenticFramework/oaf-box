@@ -9,10 +9,12 @@ both before anything is sent. A redirect to another allowed host is followed, at
 (``get_following``, M05 A2). HTML is reduced to its text (scripts, styles and markup left out); any
 other text type is returned as it is.
 
-A page that answers an HTTP error (400 or above) fails the call (``platform.unavailable``),
-naming the host and the status, as ``rss.read`` does: a site that refuses the request (403) or is
-down (502) is not a page, and its error page's text read as one let an agent answer with nothing
-as if it had read the site. A refusal by the broker keeps its own code and names the host too.
+A page that answers an HTTP error (400 or above) fails the call, naming the host and the status:
+``tool.page_not_found`` for 404 and 410, ``tool.page_refused`` for any other 4xx, and
+``platform.unavailable`` for a 5xx (OpenAgenticFramework#55). A site that refuses the request (403)
+or is down (502) is not a page, and its error page's text read as one let an agent answer with
+nothing as if it had read the site. A refusal by the broker keeps its own code and names the host
+too; a site the person did not allow is ``tool.host_denied`` (``_route.Asking``).
 
 At most ``MAX_PAGE_BYTES`` are read and ``MAX_TEXT_CHARS`` of text returned. A page cut at either
 says so twice: ``truncated: true``, and a note at the end of its text naming how much of how much
@@ -141,6 +143,16 @@ def fetch(given: dict[str, Any]) -> dict[str, Any]:
     broker = answer.broker_code()
     if broker is not None:
         raise Failure(broker, f"could not read {host}: {broker} (HTTP {answer.status})")
+    if answer.status in (404, 410):
+        raise Failure(
+            "tool.page_not_found",
+            f"could not read {host}: the page was not found (HTTP {answer.status})",
+        )
+    if 400 <= answer.status < 500:
+        raise Failure(
+            "tool.page_refused",
+            f"could not read {host}: the site refused the request (HTTP {answer.status})",
+        )
     if answer.status >= 400:
         raise Failure("platform.unavailable", f"could not read {host} (HTTP {answer.status})")
     kind = answer.headers.get("content-type", "").split(";")[0].strip().lower()

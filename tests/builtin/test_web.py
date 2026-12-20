@@ -28,20 +28,29 @@ async def test_web_fetch_without_allowed_host_has_no_route(box: Box) -> None:
 
 
 async def test_an_http_error_page_is_a_failed_call_naming_host_and_status(box: Box) -> None:
-    """A site that refuses (403) or is down (502) fails the call: its error page is not the page
-    the agent asked for, and read as text it let an agent answer as if it had read the site."""
+    """A site that refuses (4xx) or is down (5xx) fails the call: its error page is not the page
+    the agent asked for, and read as text it let an agent answer as if it had read the site. The
+    code says which (OpenAgenticFramework#55): a missing page, a refused one, or a site that is
+    down."""
+    cases = (
+        ("/gone", 404, "tool.page_not_found", "the page was not found "),
+        ("/removed", 410, "tool.page_not_found", "the page was not found "),
+        ("/refused", 403, "tool.page_refused", "the site refused the request "),
+        ("/slow-down", 429, "tool.page_refused", "the site refused the request "),
+        ("/bad", 400, "tool.page_refused", "the site refused the request "),
+        ("/down", 502, "platform.unavailable", ""),
+        ("/broken", 500, "platform.unavailable", ""),
+    )
     box.broker.route(
         SITE,
-        [
-            Answer("GET", "/refused", status=403, body="<html><p>Forbidden</p></html>"),
-            Answer("GET", "/down", status=502, body="<html><p>Bad gateway</p></html>"),
-        ],
+        [Answer("GET", p, status=s, body="<html><p>Error page</p></html>") for p, s, _, _ in cases],
     )
-    for path, status in (("/refused", 403), ("/down", 502)):
+    for path, status, code, said in cases:
         result = await box.call("web.fetch", {"url": f"https://example.com{path}"})
         assert result.output is None
-        assert result.error is not None and result.error.code == "platform.unavailable"
-        assert result.error.message == f"could not read example.com (HTTP {status})"
+        assert result.error is not None and result.error.code == code, (path, result.error)
+        where = f"could not read example.com: {said}" if said else "could not read example.com "
+        assert result.error.message == f"{where}(HTTP {status})"
 
 
 async def test_a_broker_refusal_keeps_its_code_and_names_the_host(box: Box) -> None:

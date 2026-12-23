@@ -66,10 +66,16 @@ class Unparseable(Exception):
 
 @dataclass(frozen=True)
 class Parsed:
-    """A source's text and the format it was read as."""
+    """A source's text and the format it was read as.
+
+    ``pages_without_text`` names, by their 1-based page number in the source, the PDF pages that
+    gave no text: a scanned page, a page that is only an image, or a blank page. ``text`` holds
+    the other pages only, so a reader that ignores this list takes part of a document for all of
+    it. Always empty for every other format."""
 
     text: str
     format: str
+    pages_without_text: tuple[int, ...] = ()
 
 
 def _bounded(text: str) -> str:
@@ -120,7 +126,8 @@ def _decode(data: bytes) -> str:
 # ------------------------------------------------------------------------------------ readers
 
 
-def _pdf(data: bytes) -> str:
+def _pdf(data: bytes) -> tuple[str, tuple[int, ...]]:
+    """The text of the pages that have some, and the numbers of those that have none."""
     from pypdf import PdfReader
     from pypdf.errors import PdfReadError
 
@@ -140,7 +147,8 @@ def _pdf(data: bytes) -> str:
         raise
     except (PdfReadError, ValueError, KeyError, TypeError, OSError, RecursionError):
         raise Unparseable("pdf_unreadable") from None
-    return "\n\n".join(p for p in pages if p)
+    missing = tuple(number for number, text in enumerate(pages, start=1) if not text)
+    return "\n\n".join(p for p in pages if p), missing
 
 
 def _part(archive: zipfile.ZipFile, name: str) -> ElementTree.Element | None:
@@ -330,7 +338,8 @@ def parse(data: bytes, *, name: str = "", content_type: str | None = None) -> Pa
     """The text of one source. ``Unparseable`` when it cannot be read or holds no text."""
     kind = _kind(data, name, content_type)
     if kind == "pdf":
-        parsed = Parsed(_pdf(data), "pdf")
+        text, missing = _pdf(data)
+        parsed = Parsed(text, "pdf", missing)
     elif kind == "zip":
         text, office = _office(data)
         parsed = Parsed(text, office)

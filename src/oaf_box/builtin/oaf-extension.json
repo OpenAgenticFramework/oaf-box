@@ -1,6 +1,6 @@
 {
   "name": "oaf/builtin",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "manifest_schema_version": 1,
   "min_platform_version": "0.1.0",
   "runtime": "python",
@@ -1545,6 +1545,65 @@
           "name",
           "content_type",
           "size"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "read"
+    },
+    {
+      "name": "files.read_text",
+      "description": "Reads the text of one of the run's files, such as a PDF, Word, spreadsheet, CSV or text file someone gave the run. Give the file's id: the $file value of a file in the input. For a PDF it also lists the pages that gave no text, such as scanned pages, so the agent can say a document was only partly read.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "pattern": "^fil_[0-9a-f]{32}$",
+            "description": "The file's id, the $file value of a file in the run's input, such as fil_018f0c9e2b7a7c3d9e4f5a6b7c8d9e0f."
+          }
+        },
+        "required": [
+          "file_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The file's text, at most 200,000 characters."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "pdf",
+              "docx",
+              "xlsx",
+              "csv",
+              "html",
+              "text"
+            ]
+          },
+          "pages_without_text": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "For a PDF, the page numbers that gave no text: scanned, image-only or blank pages. Empty for every other format."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when the text was cut at 200,000 characters."
+          }
+        },
+        "required": [
+          "text",
+          "format",
+          "pages_without_text",
+          "truncated"
         ],
         "additionalProperties": false
       },

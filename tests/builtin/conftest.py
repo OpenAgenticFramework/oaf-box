@@ -21,6 +21,8 @@ from oaf_kernel.contracts.m05_tools import PackageMount, ToolCall, ToolResult, T
 from oaf_kernel.packages.verify import root_fingerprint
 from pydantic import SecretStr
 
+from oaf_box.agent.client import FileTooLarge
+from oaf_box.agent.errors import Refused
 from oaf_box.builtin import build
 from oaf_box.library import BoxPlatform, BoxToolRunner
 from oaf_box.library.runner import _PackageTool
@@ -69,6 +71,33 @@ class FakeArtifacts:
             raise self.refusal
         self.saved.append((name, content_type, data))
         return f"fil_{len(self.saved):032x}"
+
+
+#: The run file ``examples/files.read_text`` names: ``FakeFiles`` serves a typed PDF under it.
+EXAMPLE_FILE_ID = "fil_018f0c9e2b7a7c3d9e4f5a6b7c8d9e0f"
+SAMPLE_PDF = Path(__file__).parents[1] / "ingestion" / "samples" / "policy.pdf"
+
+
+@dataclass
+class FakeFiles:
+    """The box agent's ``read_file``: the run's files, by id."""
+
+    held: dict[str, bytes] = field(
+        default_factory=lambda: {EXAMPLE_FILE_ID: SAMPLE_PDF.read_bytes()}
+    )
+    calls: int = 0
+    refusal: Exception | None = None
+
+    async def read_file(self, file_id: str, max_bytes: int) -> bytes:
+        self.calls += 1
+        if self.refusal is not None:
+            raise self.refusal
+        if file_id not in self.held:
+            raise Refused("file.not_found", status=404)
+        data = self.held[file_id]
+        if len(data) > max_bytes:
+            raise FileTooLarge(file_id)
+        return data
 
 
 @dataclass
@@ -158,6 +187,7 @@ class Box:
     mail: Mail
     artifacts: FakeArtifacts
     memory: FakeMemory
+    files: FakeFiles
 
     async def call(self, tool_id: str, given: dict[str, Any], key: str | None = None) -> ToolResult:
         """A call of the schema version the package declares for ``tool_id`` (``http.request``
@@ -203,7 +233,7 @@ def make_box(
         workspace = tmp_path / "workspace"
         workspace.mkdir(exist_ok=True)
         (workspace / ARTIFACT_PATH).write_bytes(ARTIFACT_BODY)
-        artifacts, memory = FakeArtifacts(), FakeMemory()
+        artifacts, memory, files = FakeArtifacts(), FakeMemory(), FakeFiles()
         runner = LabRunner(
             routes={name: broker.base(name) for name in names},
             tool_routes=tool_routes,
@@ -214,6 +244,7 @@ def make_box(
             artifacts=artifacts,
             workspace=workspace,
             memory=memory,
+            files=files,
         )
         for route, template in (
             (upstream.MAIL_READ, "mail_read"),
@@ -221,7 +252,7 @@ def make_box(
         ):
             broker.mail[route] = (template, mailbox.routes)
         await runner.prepare_box([mount], trust)
-        return Box(runner, broker, mailbox, artifacts, memory)
+        return Box(runner, broker, mailbox, artifacts, memory, files)
 
     return make
 

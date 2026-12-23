@@ -105,10 +105,12 @@ from oaf_kernel.logmask import MaskingFilter
 from pydantic import SecretStr
 
 from oaf_box import schemas
+from oaf_box.agent.client import FileTooLarge
 from oaf_box.agent.errors import BoxStop, Refused, Unreachable
 from oaf_box.assistant_tools.executor import ENTRY_POINTS as ASSISTANT_TOOL_IDS
 from oaf_box.assistant_tools.executor import AssistantToolExecutor
 from oaf_box.broker_access import BrokerAccess
+from oaf_box.ingestion.parsers import Unparseable, parse
 from oaf_box.library.masking import BOX_TTL_S
 from oaf_box.library.masking import remember as remember_in_logs
 from oaf_box.library.prepare import PACKAGES_DIR, BoxPlatform, PreparedPackage, prepare_packages
@@ -131,13 +133,18 @@ __all__ = [
     "IDEMPOTENCY_ARGUMENT",
     "MAX_ANSWER_BYTES",
     "MAX_ARTIFACT_BYTES",
+    "MAX_READ_TEXT_BYTES",
+    "MAX_READ_TEXT_CHARS",
+    "MAX_READ_TEXT_PAGES",
     "READ_MEMORY",
+    "READ_TEXT",
     "SAVE_ARTIFACT",
     "SAVE_MEMORY",
     "VENV_ROOT",
     "ArtifactStore",
     "BoxToolRunner",
     "MemoryStore",
+    "RunFiles",
 ]
 
 #: Where package venvs are built (or found, when the runner mounts its cache there).
@@ -154,6 +161,13 @@ SAVE_ARTIFACT = "files.save_artifact"
 #: The platform package's tools that use the run's memory, in this process (``MemoryStore``).
 READ_MEMORY = "memory.read"
 SAVE_MEMORY = "memory.save"
+#: The platform package's tool that reads one of the run's files, in this process (``RunFiles``).
+READ_TEXT = "files.read_text"
+#: The largest run file ``files.read_text`` downloads, the most PDF pages it reads, and the most
+#: text it answers (``truncated`` past it; ``web.fetch`` answers the same).
+MAX_READ_TEXT_BYTES = 32 * 1024 * 1024
+MAX_READ_TEXT_PAGES = 500
+MAX_READ_TEXT_CHARS = 200_000
 #: The largest workspace file ``files.save_artifact`` uploads.
 MAX_ARTIFACT_BYTES = 16 * 1024 * 1024
 #: The most text ``files.save_artifact@2`` stores from its ``content`` (UTF-8 bytes,
@@ -182,6 +196,13 @@ class ArtifactStore(Protocol):
     async def save_file(self, name: str, content_type: str, data: bytes) -> str: ...
 
 
+class RunFiles(Protocol):
+    """Reads one of the run's files (M18) under the run's credential: the box agent's
+    ``BoxClient.read_file``. ``FileTooLarge`` past ``max_bytes``."""
+
+    async def read_file(self, file_id: str, max_bytes: int) -> bytes: ...
+
+
 class MemoryStore(Protocol):
     """What the run's own workflow or agent keeps between runs: the box agent's ``BoxClient``."""
 
@@ -207,7 +228,8 @@ class BoxToolRunner:
     operations (``source == "openapi"``), each sent on its import's route only
     (``oaf_box.openapi_client``). ``packages_dir``, ``venv_root`` and ``box`` are the mounts,
     the venv directory and the image's platform. ``artifacts`` and ``workspace`` are what
-    ``files.save_artifact`` uploads with and from, and ``memory`` what the memory tools use.
+    ``files.save_artifact`` uploads with and from, ``memory`` what the memory tools use, and
+    ``files`` what ``files.read_text`` downloads with.
     ``broker_access`` gives each package-tool call
     its lease (``oaf_box.broker_access``); it is required whenever ``broker_token`` is given, so no
     caller gets the broker token into a child by leaving it out.
@@ -232,6 +254,7 @@ class BoxToolRunner:
         artifacts: ArtifactStore | None = None,
         workspace: str | Path = CHECKOUT_PATH,
         memory: MemoryStore | None = None,
+        files: RunFiles | None = None,
     ) -> None:
         if broker_token is not None and broker_access is None:
             raise ValueError(
@@ -241,6 +264,7 @@ class BoxToolRunner:
         self._broker_access = broker_access
         self._artifacts = artifacts
         self._memory = memory
+        self._files = files
         self._workspace = workspace
         self._assistant = assistant
         self._routes = dict(routes or {})
@@ -360,6 +384,8 @@ class BoxToolRunner:
             package_tool.descriptor
         ):
             return self._scrubbed(await self._use_memory(package_tool, call))
+        if call.tool_id == READ_TEXT and _platform_package(package_tool.descriptor):
+            return self._scrubbed(await self._read_text(package_tool, call))
         started = time.monotonic()
         untrusted = self._untrusted(package_tool)
         try:
@@ -434,6 +460,65 @@ class BoxToolRunner:
             error = ToolError(code=refused_as, message=failure.message)
             return ToolResult(error=error, untrusted=False, duration_ms=_ms(started))
         return ToolResult(output=output, untrusted=False, duration_ms=_ms(started))
+
+    async def _read_text(self, tool: _PackageTool, call: ToolCall) -> ToolResult:
+        """``files.read_text`` in this process: one of the run's files, downloaded through the
+        ``files`` store (at most ``MAX_READ_TEXT_BYTES``) and parsed here, in the box, by the same
+        parser knowledge sources use. A PDF over ``MAX_READ_TEXT_PAGES`` pages is refused before
+        a page is read; a PDF with no text at all is an answer (every page named), not a failure,
+        so the agent can say the document is scanned. A stop answer is raised (repo rule 10);
+        every other failure is a result, and the answer is always untrusted."""
+        started = time.monotonic()
+        try:
+            _check(tool.descriptor.input_schema, call.input, "tool.input_invalid")
+            if self._files is None:
+                raise _Failure("platform.unavailable", "this box cannot read run files")
+            file_id = str(call.input["file_id"])
+            try:
+                data = await self._files.read_file(file_id, MAX_READ_TEXT_BYTES)
+            except BoxStop:
+                raise
+            except FileTooLarge:
+                raise _Failure(
+                    "tool.file_too_large",
+                    f"files.read_text reads files of at most {MAX_READ_TEXT_BYTES} bytes",
+                ) from None
+            except Refused as refused:
+                raise _Failure(refused.code, "the platform refused to give the file") from None
+            except Unreachable:
+                raise _Failure("platform.unavailable", "the file could not be read") from None
+            try:
+                parsed = await asyncio.to_thread(
+                    parse, data, max_pages=MAX_READ_TEXT_PAGES, allow_empty=True
+                )
+            except Unparseable as unparseable:
+                if unparseable.reason == "too_many_pages":
+                    raise _Failure(
+                        "tool.file_too_large",
+                        f"files.read_text reads PDFs of at most {MAX_READ_TEXT_PAGES} pages",
+                    ) from None
+                if unparseable.reason == "source_too_large":
+                    raise _Failure(
+                        "tool.file_too_large", "the file holds more text than can be read"
+                    ) from None
+                # A short machine reason, never anything the document said.
+                raise _Failure(
+                    "tool.input_invalid",
+                    f"the file could not be read as text ({unparseable.reason})",
+                ) from None
+            truncated = len(parsed.text) > MAX_READ_TEXT_CHARS
+            output = {
+                "text": parsed.text[:MAX_READ_TEXT_CHARS],
+                "format": parsed.format,
+                "pages_without_text": list(parsed.pages_without_text),
+                "truncated": truncated,
+            }
+            _check(tool.descriptor.output_schema, output, "tool.output_invalid")
+        except _Failure as failure:
+            refused_as = "platform.internal" if failure.code == OUTCOME_UNKNOWN else failure.code
+            error = ToolError(code=refused_as, message=failure.message)
+            return ToolResult(error=error, untrusted=True, duration_ms=_ms(started))
+        return ToolResult(output=output, untrusted=True, duration_ms=_ms(started))
 
     async def _use_memory(self, tool: _PackageTool, call: ToolCall) -> ToolResult:
         """``memory.read`` and ``memory.save`` in this process. A stop answer is raised (repo rule

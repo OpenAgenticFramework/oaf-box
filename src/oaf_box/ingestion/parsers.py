@@ -126,8 +126,9 @@ def _decode(data: bytes) -> str:
 # ------------------------------------------------------------------------------------ readers
 
 
-def _pdf(data: bytes) -> tuple[str, tuple[int, ...]]:
-    """The text of the pages that have some, and the numbers of those that have none."""
+def _pdf(data: bytes, max_pages: int | None = None) -> tuple[str, tuple[int, ...]]:
+    """The text of the pages that have some, and the numbers of those that have none. A PDF of
+    more than ``max_pages`` pages is refused (``too_many_pages``) before any page is read."""
     from pypdf import PdfReader
     from pypdf.errors import PdfReadError
 
@@ -135,6 +136,8 @@ def _pdf(data: bytes) -> tuple[str, tuple[int, ...]]:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
             raise Unparseable("pdf_encrypted")
+        if max_pages is not None and len(reader.pages) > max_pages:
+            raise Unparseable("too_many_pages")
         pages: list[str] = []
         size = 0
         for page in reader.pages:
@@ -334,11 +337,20 @@ def _text(text: str) -> str:
     return "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").split("\n")).strip()
 
 
-def parse(data: bytes, *, name: str = "", content_type: str | None = None) -> Parsed:
-    """The text of one source. ``Unparseable`` when it cannot be read or holds no text."""
+def parse(
+    data: bytes,
+    *,
+    name: str = "",
+    content_type: str | None = None,
+    max_pages: int | None = None,
+    allow_empty: bool = False,
+) -> Parsed:
+    """The text of one source. ``Unparseable`` when it cannot be read, or holds no text unless
+    ``allow_empty`` (a PDF whose every page is scanned then answers empty text and names every
+    page). ``max_pages`` bounds a PDF's pages."""
     kind = _kind(data, name, content_type)
     if kind == "pdf":
-        text, missing = _pdf(data)
+        text, missing = _pdf(data, max_pages)
         parsed = Parsed(text, "pdf", missing)
     elif kind == "zip":
         text, office = _office(data)
@@ -349,7 +361,7 @@ def parse(data: bytes, *, name: str = "", content_type: str | None = None) -> Pa
         parsed = Parsed(_html(_decode(data)), "html")
     else:
         parsed = Parsed(_text(_decode(data)), "text")
-    if not _bounded(parsed.text).strip():
+    if not _bounded(parsed.text).strip() and not allow_empty:
         raise Unparseable("no_text")
     return parsed
 

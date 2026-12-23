@@ -32,6 +32,7 @@ from oaf_box.library.routes import credential_free_route
 from oaf_box.library.runner import (
     FREE_ROUTE_TOOLS,
     READ_MEMORY,
+    READ_TEXT,
     SAVE_ARTIFACT,
     SAVE_MEMORY,
 )
@@ -145,6 +146,8 @@ def _reached(box: Box, name: str) -> int:
         return len(box.artifacts.saved)
     if name.startswith("memory."):
         return box.memory.calls
+    if name == READ_TEXT:
+        return box.files.calls
     return len(box.broker.seen)
 
 
@@ -600,4 +603,4 @@ def test_the_tools_name_routes_as_the_library_does() -> None:
     # The tools the library gives credential-free routes are exactly the package's tools that
     # declare neither a connection kind nor hosts.
     free = {t["name"] for t in _tools() if "connection_kind" not in t and not t.get("hosts")}
-    assert free - {SAVE_ARTIFACT, READ_MEMORY, SAVE_MEMORY} == set(FREE_ROUTE_TOOLS)
+    assert free - {SAVE_ARTIFACT, READ_MEMORY, SAVE_MEMORY, READ_TEXT} == set(FREE_ROUTE_TOOLS)

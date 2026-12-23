@@ -97,6 +97,52 @@ def test_what_cannot_be_read_is_unparseable_with_a_reason(data: bytes, reason: s
 # --- the chunker ------------------------------------------------------------------------------
 
 
+def _pdf_of(pages: list[str]) -> bytes:
+    """A PDF made here: ``"text"`` is the typed page of ``policy.pdf``, ``"blank"`` a page with
+    nothing on it, as a scanned page reads to a text extractor."""
+    from pypdf import PdfReader, PdfWriter
+
+    typed = PdfReader(SAMPLES / "policy.pdf").pages[0]
+    writer = PdfWriter()
+    for page in pages:
+        if page == "text":
+            writer.add_page(typed)
+        else:
+            writer.add_blank_page(width=612, height=792)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("pages", "missing"),
+    [
+        (["text", "blank"], (2,)),
+        (["blank", "text"], (1,)),
+        (["blank", "text", "blank", "text"], (1, 3)),
+        (["text", "text"], ()),
+    ],
+)
+def test_a_pdf_names_the_pages_that_gave_no_text(
+    pages: list[str], missing: tuple[int, ...]
+) -> None:
+    """oaf-box#32: the text is the typed pages only, and the pages that gave none are named by
+    their place in the source, so the order of the pages changes the answer."""
+    parsed = parse(_pdf_of(pages), name="mixed.pdf")
+    assert parsed.pages_without_text == missing
+    assert parsed.text.count("Refund policy: thirty days from delivery.") == pages.count("text")
+
+
+def test_a_pdf_with_no_text_on_any_page_is_still_refused() -> None:
+    with pytest.raises(Unparseable) as refused:
+        parse(_pdf_of(["blank", "blank"]), name="scan.pdf")
+    assert refused.value.reason == "no_text"
+
+
+def test_other_formats_name_no_pages() -> None:
+    assert parse((SAMPLES / "stores.csv").read_bytes(), name="stores.csv").pages_without_text == ()
+
+
 def test_tokens_are_counted_conservatively() -> None:
     assert count_tokens("") == 0
     assert count_tokens("abcdefgh") == 2  # four characters a token

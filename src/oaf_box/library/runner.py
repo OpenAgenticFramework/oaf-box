@@ -168,6 +168,9 @@ READ_TEXT = "files.read_text"
 MAX_READ_TEXT_BYTES = 32 * 1024 * 1024
 MAX_READ_TEXT_PAGES = 500
 MAX_READ_TEXT_CHARS = 200_000
+#: How long ``files.read_text`` waits for the parser. A thread cannot be stopped, so past this the
+#: call answers and the parse is left to finish on its own.
+READ_TEXT_TIMEOUT_S = 120.0
 #: The largest workspace file ``files.save_artifact`` uploads.
 MAX_ARTIFACT_BYTES = 16 * 1024 * 1024
 #: The most text ``files.save_artifact@2`` stores from its ``content`` (UTF-8 bytes,
@@ -488,9 +491,14 @@ class BoxToolRunner:
             except Unreachable:
                 raise _Failure("platform.unavailable", "the file could not be read") from None
             try:
-                parsed = await asyncio.to_thread(
-                    parse, data, max_pages=MAX_READ_TEXT_PAGES, allow_empty=True
+                parsed = await asyncio.wait_for(
+                    asyncio.to_thread(parse, data, max_pages=MAX_READ_TEXT_PAGES, allow_empty=True),
+                    READ_TEXT_TIMEOUT_S,
                 )
+            except TimeoutError:
+                raise _Failure(
+                    "tool.file_too_large", "the file took too long to read as text"
+                ) from None
             except Unparseable as unparseable:
                 if unparseable.reason == "too_many_pages":
                     raise _Failure(
@@ -506,6 +514,10 @@ class BoxToolRunner:
                     "tool.input_invalid",
                     f"the file could not be read as text ({unparseable.reason})",
                 ) from None
+            except Exception:
+                # A hostile file can make a reader fail in a way it does not name (a zlib or
+                # struct error deep in pypdf): still a result, with fixed text.
+                raise _Failure("tool.input_invalid", "the file could not be read as text") from None
             truncated = len(parsed.text) > MAX_READ_TEXT_CHARS
             output = {
                 "text": parsed.text[:MAX_READ_TEXT_CHARS],

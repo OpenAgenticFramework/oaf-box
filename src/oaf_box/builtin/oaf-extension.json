@@ -1559,6 +1559,8 @@
         "properties": {
           "file_id": {
             "type": "string",
+            "minLength": 36,
+            "maxLength": 36,
             "pattern": "^fil_[0-9a-f]{32}$",
             "description": "The file's id, the $file value of a file in the run's input, such as fil_018f0c9e2b7a7c3d9e4f5a6b7c8d9e0f."
           }

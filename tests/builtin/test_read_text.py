@@ -5,6 +5,7 @@
 the box, with the PDF pages that gave no text named by their place in the file."""
 
 import io
+import time
 from dataclasses import replace
 
 import pytest
@@ -100,6 +101,31 @@ async def test_an_unreadable_file_says_why_and_nothing_it_holds(box: Box) -> Non
     assert "secret" not in result.error.message
 
 
+async def test_a_reader_failing_in_a_way_it_does_not_name_is_still_a_result(
+    box: Box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*args: object, **kwargs: object) -> None:
+        raise IndexError("deep in the reader")
+
+    monkeypatch.setattr(library_runner, "parse", broken)
+    result = await box.call("files.read_text", {"file_id": EXAMPLE_FILE_ID})
+    assert result.error is not None and result.error.code == "tool.input_invalid"
+    assert "deep" not in result.error.message
+
+
+async def test_a_slow_parse_answers_at_the_deadline(
+    box: Box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slow(*args: object, **kwargs: object) -> None:
+        time.sleep(0.5)
+
+    monkeypatch.setattr(library_runner, "parse", slow)
+    monkeypatch.setattr(library_runner, "READ_TEXT_TIMEOUT_S", 0.05)
+    result = await box.call("files.read_text", {"file_id": EXAMPLE_FILE_ID})
+    assert result.error is not None and result.error.code == "tool.file_too_large"
+    assert "too long" in result.error.message
+
+
 async def test_a_refusal_is_a_result_and_a_stop_is_raised(box: Box) -> None:
     given = {"file_id": EXAMPLE_FILE_ID}
     missing = await box.call("files.read_text", {"file_id": OTHER})
@@ -119,7 +145,12 @@ async def test_a_refusal_is_a_result_and_a_stop_is_raised(box: Box) -> None:
 
 
 async def test_bad_input_is_refused_before_any_call(box: Box) -> None:
-    for given in ({}, {"file_id": "fil_../../v1/runs"}, {"file_id": EXAMPLE_FILE_ID, "x": 1}):
+    for given in (
+        {},
+        {"file_id": "fil_../../v1/runs"},
+        {"file_id": EXAMPLE_FILE_ID + "\n"},
+        {"file_id": EXAMPLE_FILE_ID, "x": 1},
+    ):
         result = await box.call("files.read_text", given)
         assert result.error is not None and result.error.code == "tool.input_invalid", given
     assert box.files.calls == 0

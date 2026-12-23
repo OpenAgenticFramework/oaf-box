@@ -16,6 +16,7 @@ Any other host answers a connection error, as it would in a box with no route ou
 here is planted; none is a credential.
 """
 
+import io
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,6 +26,7 @@ from urllib.parse import urlsplit
 
 import httpx
 import pytest
+from oaf_kernel.contracts.m06_agents import IngestionOutcome
 from pydantic import SecretStr
 
 from oaf_box.agent.client import BoxClient
@@ -300,6 +302,57 @@ async def test_a_route_is_chosen_by_its_full_name_and_a_redirect_is_not_followed
     )
     await _run(moved)
     assert moved.completed == [{"ok": False, "reason_code": "url_redirected"}]
+
+
+def _pdf_of(pages: list[str]) -> bytes:
+    """A PDF made here: ``"text"`` is the typed page of ``policy.pdf``, ``"blank"`` a page with
+    nothing on it, as a scanned page reads to a text extractor."""
+    from pypdf import PdfReader, PdfWriter
+
+    typed = PdfReader(SAMPLES / "policy.pdf").pages[0]
+    writer = PdfWriter()
+    for page in pages:
+        if page == "text":
+            writer.add_page(typed)
+        else:
+            writer.add_blank_page(width=612, height=792)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+async def test_the_pages_a_pdf_gave_no_text_on_are_named_in_the_outcome() -> None:
+    """oaf-box#32: a PDF whose second and fourth pages are blank (a scanned page reads the same to
+    the extractor) is built from its typed pages, and the outcome names pages 2 and 4 of that
+    source, in the shape ``completeKnowledgeSet`` takes. A text source names none."""
+    world = World(
+        _input(
+            _source("text", 6, text="Our support line is open on weekdays."),
+            _source("file", 7, file_id=FILE_ID, name="scan.pdf"),
+        ),
+        files={FILE_ID: _pdf_of(["text", "blank", "text", "blank"])},
+    )
+    outcome = await _run(world)
+    assert outcome["ok"] is True
+    assert outcome["pages_without_text"] == [{"source_id": "ksrc_" + "7" * 32, "pages": [2, 4]}]
+    assert world.completed == [outcome]
+    assert "thirty days from delivery" in " ".join(c["text"] for c in world.chunks)
+    # The kernel's own model of the outcome, as the API validates it.
+    sent = IngestionOutcome.model_validate(outcome)
+    assert [(p.source_id, p.pages) for p in sent.pages_without_text] == [
+        ("ksrc_" + "7" * 32, (2, 4))
+    ]
+
+
+async def test_an_outcome_with_every_page_read_names_no_pages() -> None:
+    world = World(
+        _input(_source("file", 7, file_id=FILE_ID, name="typed.pdf")),
+        files={FILE_ID: _pdf_of(["text", "text"])},
+    )
+    outcome = await _run(world)
+    assert outcome["ok"] is True
+    assert "pages_without_text" not in outcome
+    assert IngestionOutcome.model_validate(outcome).pages_without_text == ()
 
 
 async def test_unparseable_file_fails_set_with_reason() -> None:

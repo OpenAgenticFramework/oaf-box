@@ -54,7 +54,7 @@ from oaf_box.agent.client import BoxClient, FileTooLarge, new_http_client
 from oaf_box.agent.errors import BoxStop, Refused
 from oaf_box.builtin._route import Failure, route_name, split_url
 from oaf_box.ingestion.chunker import chunk, count_tokens
-from oaf_box.ingestion.parsers import Unparseable, parse
+from oaf_box.ingestion.parsers import Parsed, Unparseable, parse
 from oaf_box.library import masking
 from oaf_box.library.routes import credential_free_route, route_env_name
 
@@ -224,12 +224,12 @@ async def _read_url(
 
 async def _read(
     client: BoxClient, source: _Source, env: Mapping[str, str], http: httpx.AsyncClient
-) -> str:
-    """One source's text."""
+) -> Parsed:
+    """One source's text, and the PDF pages it had none on."""
     if source.kind == "text":
         if not source.text:
             raise IngestionFailed("no_text")
-        return parse(source.text.encode("utf-8"), name=source.name).text
+        return parse(source.text.encode("utf-8"), name=source.name)
     outside = "knowledge_file" if source.kind == "file" else "knowledge_url"
     client.events.emit("run.input.marked_untrusted", {"source": outside, "ref": source.source_id})
     if source.kind == "file":
@@ -246,7 +246,7 @@ async def _read(
         if source.url is None:
             raise IngestionFailed("input_invalid")
         data, content_type = await _read_url(source.url, env, client.tokens.broker_token, http)
-    return parse(data, name=source.name or source.url or "", content_type=content_type).text
+    return parse(data, name=source.name or source.url or "", content_type=content_type)
 
 
 # ---------------------------------------------------------------------------------- the run
@@ -299,9 +299,16 @@ async def _build(
     embedder: Embedder | None,
 ) -> dict[str, Any]:
     chunks: list[dict[str, Any]] = []
+    # oaf-box#32: the PDF pages a source gave no text on, so the person learns the set was built
+    # without them. Named only when there are some: the outcome is otherwise what it always was.
+    missing: list[dict[str, Any]] = []
     for source in work.sources:
-        text = await _read(client, source, env, http)
-        for number, body in enumerate(chunk(text)):
+        parsed = await _read(client, source, env, http)
+        if parsed.pages_without_text:
+            missing.append(
+                {"source_id": source.source_id, "pages": list(parsed.pages_without_text)}
+            )
+        for number, body in enumerate(chunk(parsed.text)):
             chunks.append(
                 {
                     "source_id": source.source_id,
@@ -328,12 +335,15 @@ async def _build(
             f"/v1/knowledge-sets/{work.knowledge_set_id}/chunks",
             body={"chunks": chunks[start : start + WRITE_BATCH]},
         )
-    return {
+    outcome: dict[str, Any] = {
         "ok": True,
         "token_count": sum(c["tokens"] for c in chunks),
         "embedding_model": None if model is None else model.key,
         "embedding_dimension": dimension,
     }
+    if missing:
+        outcome["pages_without_text"] = missing
+    return outcome
 
 
 async def _entry(client: BoxClient) -> None:

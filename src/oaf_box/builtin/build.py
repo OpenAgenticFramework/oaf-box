@@ -146,6 +146,7 @@ ENTRY_POINTS: Mapping[str, str] = {
     "github.comment": "github:comment",
     "github.find_by_marker": "github:find_by_marker",
     "files.save_artifact": "files:save_artifact",
+    "files.read_text": "files:read_text",
     "memory.read": "memory:read",
     "memory.save": "memory:save",
     "serpapi.search": "serpapi:search",

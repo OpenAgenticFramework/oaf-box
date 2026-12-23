@@ -440,10 +440,15 @@ _NOT_SUCCEEDED = {
         "test succeeds."
     ),
 }
-_NO_TEST = (
+_NO_TEST_WORKFLOW = (
     "{lead}this workflow has no test run. Ask for one with workflows.request_test_run, read its "
     "result with runs.get, and ask to publish only after it succeeds."
 )
+_NO_TEST_AGENT = (
+    "{lead}this agent has no test run. Ask for one with agents.request_test_run, read its result "
+    "with runs.get, and ask to publish only after it succeeds."
+)
+_NO_TEST = {"agent": _NO_TEST_AGENT, "workflow": _NO_TEST_WORKFLOW}
 _NOT_REACHED = (
     "{lead}the latest test run of this draft is not among its newest "
     f"{TEST_PAGES * TEST_PAGE_ROWS} runs, so its result could not be read. Ask for a test run, "
@@ -455,13 +460,29 @@ _LEADS = {
 }
 
 
-def test_refusal(test: dict[str, Any] | None, *, required: bool, step: str) -> str | None:
+#: The modes that build a workflow: an agent made in one is a step of it, and has to be published
+#: before the workflow's test, which M08 requires, can run it.
+_WORKFLOW_MODES = frozenset({"build_workflow", "change_workflow"})
+
+
+def needs_a_test(mode: str | None) -> bool:
+    """Whether an agent with no test run at all may not be published in a conversation of ``mode``
+    (OpenAgenticFramework#68): the first real run would be its test. Every mode but a workflow's,
+    so a mode this release does not know, or none, asks for the test rather than skipping it."""
+    return mode not in _WORKFLOW_MODES
+
+
+def test_refusal(
+    test: dict[str, Any] | None, *, kind: str, required: bool, step: str
+) -> str | None:
     """Why a publish may not be asked for (``step`` ``ask``) or made (``confirm``) with ``test``
-    the draft's latest test, or ``None``. ``required``: a draft with no test is refused (a
-    workflow, which M08 publishes only after a passing test); an agent with none is not."""
+    the latest test of the ``kind`` (``agent`` or ``workflow``) draft, or ``None``.
+    ``required``: a draft with no test is refused. A workflow's always is (M08 publishes one only
+    after a passing test), and so is an agent's, except a helper agent of a workflow build: it has
+    to be published before the workflow that uses it can be tested, and that test runs it."""
     lead = _LEADS[step]
     if test is None:
-        return _NO_TEST.format(lead=lead) if required else None
+        return _NO_TEST[kind].format(lead=lead) if required else None
     if test is NOT_REACHED:
         return _NOT_REACHED.format(lead=lead)
     status = test["status"]

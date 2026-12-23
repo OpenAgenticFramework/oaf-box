@@ -121,9 +121,8 @@ def _calls_agent(box: Box, agent_id: str) -> str:
     )
 
 
-async def test_a_test_of_a_workflow_whose_agent_is_not_published_asks_for_its_publish(
-    box: Box,
-) -> None:
+async def test_a_workflow_test_whose_agent_is_not_published_asks_for_its_publish() -> None:
+    box = Box("build_workflow")
     agent = box.api.add_agent("News topic classifier", current_version=None)
     wf = _calls_agent(box, agent)
     asked = await box.run("workflows.request_test_run", workflow_id=wf)

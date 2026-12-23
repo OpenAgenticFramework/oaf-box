@@ -56,7 +56,7 @@ from ._api import (
     read_the_test,
 )
 from .record import record_change
-from .runs import NOT_REACHED, card_line, latest_test, test_refusal
+from .runs import NOT_REACHED, card_line, latest_test, needs_a_test, test_refusal
 
 __all__ = [
     "add_tool",
@@ -496,7 +496,7 @@ async def _request(
             # OpenAgenticFramework#750: no card until the draft's latest test run has ended and
             # succeeded, and the card says only what the platform read about that run.
             test = await latest_test(ctx, _TARGET, agent_id)
-            refusal = test_refusal(test, required=False, step="ask")
+            refusal = test_refusal(test, kind=_TARGET, required=needs_a_test(ctx.mode), step="ask")
             if refusal is not None:
                 return {"status": "test_not_passed", **_test_run(test), "note": refusal}
             description = f"{subject} at revision {revision}.\n\n{card_line(test)}"
@@ -577,7 +577,9 @@ async def _request(
         # Again before the publish: a test asked for since the approval may still be running or
         # may have failed. The approval is not used, so the same one works once it succeeds.
         latest = await latest_test(ctx, _TARGET, agent_id)
-        refusal = test_refusal(latest, required=False, step="confirm")
+        refusal = test_refusal(
+            latest, kind=_TARGET, required=needs_a_test(ctx.mode), step="confirm"
+        )
         if refusal is not None:
             return {
                 "status": "test_not_passed",

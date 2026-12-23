@@ -618,7 +618,7 @@ async def test_workflow_publish_never_called_without_approved_action(box: Box) -
         "workflows.request_publish", workflow_id=wf, action_id=tested.output["action_id"]
     )
     assert swapped.error is not None and swapped.error.code == "tool.input_invalid"
-    agent = box.api.add_agent()
+    agent = box.api.add_agent(tested=True)
     agent_ask = await box.run("agents.request_publish", agent_id=agent)
     box.api.answer(agent_ask.output["action_id"], "approve")
     cross = await box.run(

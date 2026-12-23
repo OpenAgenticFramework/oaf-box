@@ -200,7 +200,9 @@ class FakeAssistantApi:
         )
         return BoxClient(tokens, new_http_client(httpx.MockTransport(self._handle)))
 
-    def add_agent(self, name: str = "Helper", **fields: Any) -> str:
+    def add_agent(self, name: str = "Helper", *, tested: bool = False, **fields: Any) -> str:
+        """An agent draft; ``tested`` also lists one draft test of it that succeeded, which the
+        publish tool requires outside a workflow build (OpenAgenticFramework#68)."""
         agent_id = self._id("agt")
         self.agents[agent_id] = {
             "id": agent_id,
@@ -215,6 +217,8 @@ class FakeAssistantApi:
             "updated_at": "2026-11-18T00:00:00Z",
             **fields,
         }
+        if tested:
+            self.add_run("agent", agent_id, status="succeeded")
         return agent_id
 
     def add_workflow(self, name: str = "Triage", *, tested: bool = True, **fields: Any) -> str:

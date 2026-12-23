@@ -216,7 +216,7 @@ def _ctx(body: Any) -> Any:
     async def send(*_: Any) -> Answer:
         return Answer(body=body)
 
-    return Ctx(send=send, run_id="run_1", conversation_id="cnv_1")
+    return Ctx(send=send, run_id="run_1", conversation_id="cnv_1", mode="build_agent")
 
 
 @pytest.mark.parametrize(

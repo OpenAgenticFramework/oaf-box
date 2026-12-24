@@ -445,10 +445,13 @@ _NO_TEST_WORKFLOW = (
     "result with runs.get, and ask to publish only after it succeeds."
 )
 _NO_TEST_AGENT = (
-    "{lead}this agent has no test run. Ask for one with agents.request_test_run, read its result "
-    "with runs.get, and ask to publish only after it succeeds."
+    "{lead}this agent has no test run. Ask for one with agents.request_test_run and read its "
+    "result with runs.get. "
 )
-_NO_TEST = {"agent": _NO_TEST_AGENT, "workflow": _NO_TEST_WORKFLOW}
+_NO_TEST = {
+    "agent": {step: _NO_TEST_AGENT + then for step, then in _NOT_ENDED_NEXT.items()},
+    "workflow": dict.fromkeys(_NOT_ENDED_NEXT, _NO_TEST_WORKFLOW),
+}
 _NOT_REACHED = (
     "{lead}the latest test run of this draft is not among its newest "
     f"{TEST_PAGES * TEST_PAGE_ROWS} runs, so its result could not be read. Ask for a test run, "
@@ -482,7 +485,7 @@ def test_refusal(
     to be published before the workflow that uses it can be tested, and that test runs it."""
     lead = _LEADS[step]
     if test is None:
-        return _NO_TEST[kind].format(lead=lead) if required else None
+        return _NO_TEST[kind][step].format(lead=lead) if required else None
     if test is NOT_REACHED:
         return _NOT_REACHED.format(lead=lead)
     status = test["status"]

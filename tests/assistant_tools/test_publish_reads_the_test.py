@@ -44,8 +44,13 @@ NOT_SUCCEEDED = (
 )
 NO_TEST_AGENT = (
     "No publish card was created: this agent has no test run. Ask for one with "
-    "agents.request_test_run, read its result with runs.get, and ask to publish only after it "
-    "succeeds."
+    "agents.request_test_run and read its result with runs.get. Ask to publish again only if it "
+    "succeeded."
+)
+CONFIRM_NO_TEST_AGENT = (
+    "Nothing was published, and the approval is still unused: this agent has no test run. Ask for "
+    "one with agents.request_test_run and read its result with runs.get. If it succeeded, call "
+    "this tool again with the same action_id."
 )
 NO_TEST = (
     "No publish card was created: this workflow has no test run. Ask for one with "
@@ -186,10 +191,7 @@ async def test_an_approval_does_not_publish_an_agent_with_no_test_run() -> None:
     assert refused.output == {
         "status": "test_not_passed",
         "action_id": action_id,
-        "note": NO_TEST_AGENT.replace(
-            "No publish card was created",
-            "Nothing was published, and the approval is still unused",
-        ),
+        "note": CONFIRM_NO_TEST_AGENT,
     }
     assert _published(box) == []
     box.api.add_run("agent", target["agent_id"], status="succeeded")

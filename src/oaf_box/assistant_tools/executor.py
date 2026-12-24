@@ -317,11 +317,13 @@ class AssistantToolExecutor:
         api: AssistantApi,
         *,
         conversation_id: str,
+        mode: str | None,
         descriptors: Sequence[ToolDescriptor],
         emit: Emit | None = None,
     ) -> None:
         self._api = api
         self._conversation_id = conversation_id
+        self._mode = mode
         self._emit = emit
         self._descriptors = {
             (d.tool_id, d.schema_version): d
@@ -354,6 +356,7 @@ class AssistantToolExecutor:
             send=self._sender(descriptor, untrusted),
             run_id=self._api.run_id,
             conversation_id=self._conversation_id,
+            mode=self._mode,
             idempotency_key=call.idempotency_key,
         )
         try:
@@ -768,6 +771,7 @@ def assistant_tool_runner(
     client: Any,
     *,
     conversation_id: str,
+    mode: str | None,
     pins: Sequence[ToolPin],
     env: Mapping[str, str] | None = None,
     installed: Path = INSTALLED,
@@ -787,6 +791,9 @@ def assistant_tool_runner(
     * the executor reporting through the run's own event sender, or through ``emit`` when the
       caller has one (an engine that sends every event of the run through its own sink, in order,
       passes it; oaf-engines#5).
+
+    ``mode`` is the conversation's, as the run's input names it. It has no default: a caller that
+    forgot it would otherwise be refused, or let through, without anybody seeing why.
 
     Raises (the box must not start) when the spec pins no copy, the mount is missing, there is no
     trust root, or anything fails to verify or differs from the pin."""
@@ -809,6 +816,7 @@ def assistant_tool_runner(
     executor = AssistantToolExecutor(
         client,
         conversation_id=conversation_id,
+        mode=mode,
         descriptors=descriptors,
         emit=client.events.emit if emit is None else emit,
     )

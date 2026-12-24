@@ -100,7 +100,10 @@ class BoxToolRunnerHarness:
         api = FakeAssistantApi()
         api.fail_next("createPendingAction", "upstream.gone_quiet", status=503)
         executor = AssistantToolExecutor(
-            api.client(), conversation_id=CONVERSATION_ID, descriptors=_descriptors()
+            api.client(),
+            conversation_id=CONVERSATION_ID,
+            mode="build_workflow",  # its helper agent needs no test of its own
+            descriptors=_descriptors(),
         )
         # Schema version 2 since oaf/assistant 0.9.0 (OpenAgenticFramework#750).
         call = _call("agents.request_publish", {"agent_id": api.add_agent()}, schema_version=2)

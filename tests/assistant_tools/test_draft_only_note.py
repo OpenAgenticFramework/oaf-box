@@ -56,7 +56,7 @@ async def test_a_change_to_a_never_published_agent_has_no_note() -> None:
 
 async def test_a_used_publish_approval_given_again_after_a_change_says_none_is_pending() -> None:
     box = Box()
-    agent = box.api.add_agent("Feed reader", state="published", current_version=1)
+    agent = box.api.add_agent("Feed reader", tested=True, state="published", current_version=1)
     asked = await box.run("agents.request_publish", agent_id=agent)
     action = asked.output["action_id"]
     box.api.answer(action, "approve")
@@ -72,7 +72,7 @@ async def test_a_used_publish_approval_given_again_after_a_change_says_none_is_p
 
 async def test_a_publish_refused_for_a_changed_draft_says_nothing_was_published() -> None:
     box = Box()
-    agent = box.api.add_agent("Feed reader", state="published", current_version=1)
+    agent = box.api.add_agent("Feed reader", tested=True, state="published", current_version=1)
     asked = await box.run("agents.request_publish", agent_id=agent)
     action = asked.output["action_id"]
     box.api.answer(action, "approve")

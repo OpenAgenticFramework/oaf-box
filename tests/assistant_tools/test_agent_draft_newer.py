@@ -69,7 +69,7 @@ def test_workflows_get_is_at_schema_version_2() -> None:
 
 
 async def test_get_names_an_agent_step_whose_agent_has_unpublished_changes() -> None:
-    box = Box()
+    box = Box("build_workflow")
     agent = _agent(box, changed=True)
     wf = _workflow(box, agent)
     out = await box.run("workflows.get", workflow_id=wf)
@@ -79,7 +79,7 @@ async def test_get_names_an_agent_step_whose_agent_has_unpublished_changes() -> 
 
 
 async def test_get_says_nothing_when_the_agent_is_published_as_it_is() -> None:
-    box = Box()
+    box = Box("build_workflow")
     wf = _workflow(box, _agent(box, changed=False))
     out = await box.run("workflows.get", workflow_id=wf)
     assert out.error is None, out.error
@@ -87,7 +87,7 @@ async def test_get_says_nothing_when_the_agent_is_published_as_it_is() -> None:
 
 
 async def test_get_still_answers_when_the_agent_cannot_be_read() -> None:
-    box = Box()
+    box = Box("build_workflow")
     wf = _workflow(box, "agt_missing")
     out = await box.run("workflows.get", workflow_id=wf)
     assert out.error is None, out.error
@@ -97,7 +97,7 @@ async def test_get_still_answers_when_the_agent_cannot_be_read() -> None:
 async def test_a_test_asks_for_the_agent_publish_instead() -> None:
     """With only the warning, the assistant tested the old version again, or said it had asked to
     publish the agent and waited for an approval that did not exist (8 Dec 2026)."""
-    box = Box()
+    box = Box("build_workflow")
     agent = _agent(box, changed=True)
     wf = _workflow(box, agent)
     out = await box.run("workflows.request_test_run", workflow_id=wf, input={"title": "x"})
@@ -123,7 +123,7 @@ async def test_a_test_asks_for_the_agent_publish_instead() -> None:
 
 
 async def test_the_publish_it_asked_for_is_confirmed_by_agents_request_publish() -> None:
-    box = Box()
+    box = Box("build_workflow")
     agent = _agent(box, changed=True)
     wf = _workflow(box, agent)
     out = await box.run("workflows.request_test_run", workflow_id=wf, input={"title": "x"})
@@ -141,7 +141,7 @@ def test_the_test_tool_is_at_schema_version_4() -> None:
 
 @pytest.mark.parametrize(("tool", "args"), [("workflows.request_publish", {})])
 async def test_a_request_warns_the_assistant_and_the_card(tool: str, args: dict[str, Any]) -> None:
-    box = Box()
+    box = Box("build_workflow")
     agent = _agent(box, changed=True)
     wf = _workflow(box, agent)
     out = await box.run(tool, workflow_id=wf, **args)
@@ -158,7 +158,7 @@ async def test_a_request_warns_the_assistant_and_the_card(tool: str, args: dict[
 async def test_a_request_with_the_agent_published_as_it_is_has_no_warning(
     tool: str, args: dict[str, Any]
 ) -> None:
-    box = Box()
+    box = Box("build_workflow")
     wf = _workflow(box, _agent(box, changed=False))
     out = await box.run(tool, workflow_id=wf, **args)
     assert out.error is None, out.error
@@ -169,7 +169,7 @@ async def test_a_request_with_the_agent_published_as_it_is_has_no_warning(
 async def test_the_publish_id_given_back_to_the_test_tool_says_what_it_is() -> None:
     """Seen on a build: the assistant passed the agent-publish id to the test tool, read "does not
     confirm this request" as a stuck approval and asked the person to clear it."""
-    box = Box()
+    box = Box("build_workflow")
     agent = _agent(box, changed=True)
     wf = _workflow(box, agent)
     out = await box.run("workflows.request_test_run", workflow_id=wf, input={"title": "x"})

@@ -42,6 +42,16 @@ NOT_SUCCEEDED = (
     "Read why with runs.events, fix the draft, test it again, and ask to publish only after a test "
     "succeeds."
 )
+NO_TEST_AGENT = (
+    "No publish card was created: this agent has no test run. Ask for one with "
+    "agents.request_test_run and read its result with runs.get. Ask to publish again only if it "
+    "succeeded."
+)
+CONFIRM_NO_TEST_AGENT = (
+    "Nothing was published, and the approval is still unused: this agent has no test run. Ask for "
+    "one with agents.request_test_run and read its result with runs.get. If it succeeded, call "
+    "this tool again with the same action_id."
+)
 NO_TEST = (
     "No publish card was created: this workflow has no test run. Ask for one with "
     "workflows.request_test_run, read its result with runs.get, and ask to publish only after it "
@@ -148,11 +158,53 @@ async def test_the_card_says_only_what_the_platform_read_about_the_test(tool: st
     )
 
 
-async def test_an_agent_with_no_test_run_gets_a_card_that_says_so() -> None:
-    """M06 publishes an untested agent, and a workflow build publishes its agent before the
-    workflow's test can run: there is no result to misquote, and the card says there is none."""
-    box = Box()
-    target = _target(box, "agents.request_publish")
+@pytest.mark.parametrize("mode", ["build_agent", "change_agent", "onboarding", "explain", None])
+async def test_no_card_for_an_agent_with_no_test_run(mode: str | None) -> None:
+    """OpenAgenticFramework#68: the first real run would be its test. A mode the input does not
+    name asks for the test too."""
+    box = Box(mode)
+    target = _target(box, "agents.request_publish", tested=False)
+    # A published run and a step's run inside a workflow test are not the agent's own test.
+    agent_id = target["agent_id"]
+    box.api.add_run("agent", agent_id, status="succeeded", test=False)
+    box.api.add_run("agent", agent_id, status="succeeded", parent_run_id="run_parent")
+
+    out = await box.run("agents.request_publish", **target)
+
+    assert out.error is None, out.error
+    assert out.output == {"status": "test_not_passed", "note": NO_TEST_AGENT}
+    assert _cards(box) == []
+
+
+async def test_an_approval_does_not_publish_an_agent_with_no_test_run() -> None:
+    """A card made while no test was asked for (an earlier release's) is held to the same rule,
+    and its approval still works once a test succeeds."""
+    box = Box("build_workflow")
+    target = _target(box, "agents.request_publish", tested=False)
+    card = await box.run("agents.request_publish", **target)
+    action_id = card.output["action_id"]
+    box.api.answer(action_id, "approve")
+    box.executor._mode = "build_agent"
+
+    refused = await box.run("agents.request_publish", **target, action_id=action_id)
+
+    assert refused.output == {
+        "status": "test_not_passed",
+        "action_id": action_id,
+        "note": CONFIRM_NO_TEST_AGENT,
+    }
+    assert _published(box) == []
+    box.api.add_run("agent", target["agent_id"], status="succeeded")
+    done = await box.run("agents.request_publish", **target, action_id=action_id)
+    assert done.output["status"] == "done", done.output
+
+
+@pytest.mark.parametrize("mode", ["build_workflow", "change_workflow"])
+async def test_a_workflows_untested_helper_agent_gets_a_card_that_says_so(mode: str) -> None:
+    """A workflow build publishes its agent before the workflow's test can run it: there is no
+    result to misquote, and the card says there is none."""
+    box = Box(mode)
+    target = _target(box, "agents.request_publish", tested=False)
 
     out = await box.run("agents.request_publish", **target)
 

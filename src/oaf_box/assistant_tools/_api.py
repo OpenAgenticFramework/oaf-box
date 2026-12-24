@@ -215,6 +215,9 @@ class Ctx:
     send: Send
     run_id: str
     conversation_id: str
+    #: The conversation's mode, from the run's own input, which the platform writes and the model
+    #: never does; ``None`` when the input names none.
+    mode: str | None
     #: The key ``begin_operation`` answered for this tool call (``ToolCall.idempotency_key``), sent
     #: on the ``LEDGER_KEYED`` writes; ``None`` when the call came without one.
     idempotency_key: str | None = None

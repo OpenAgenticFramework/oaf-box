@@ -80,7 +80,7 @@ from ._api import (
     read_the_test,
 )
 from .record import record_change
-from .runs import NOT_REACHED, card_line, empty_output, latest_test, test_refusal
+from .runs import NOT_REACHED, card_line, empty_output, latest_test, needs_a_test, test_refusal
 
 __all__ = [
     "BINDING_PREFIX",
@@ -1385,7 +1385,8 @@ async def _ask_agent_publish(ctx: Ctx, tool: str, needed: _AgentNotLive) -> dict
     an answer naming that card so nothing is said to wait that does not exist."""
     _, revision = _identity(needed.agent)
     test = await latest_test(ctx, "agent", needed.agent_id)
-    refusal = test_refusal(test, required=False, step="ask")
+    # The rule ``agents.request_publish`` confirms this card by, or its approval could not be used.
+    refusal = test_refusal(test, kind="agent", required=needs_a_test(ctx.mode), step="ask")
     if refusal is not None:
         raise Failure("workflow.reference_not_published", refusal)
     created = _object(
@@ -1622,7 +1623,7 @@ async def _request(
             # succeeded, and the card says only what the platform read about that run. Before
             # M08's own gate below, so a test still running is named as running.
             test = await latest_test(ctx, _TARGET, workflow_id)
-            refusal = test_refusal(test, required=True, step="ask")
+            refusal = test_refusal(test, kind="workflow", required=True, step="ask")
             if refusal is not None:
                 return {"status": "test_not_passed", **_test_run(test), "note": refusal}
             if test is not None and test is not NOT_REACHED:
@@ -1744,7 +1745,7 @@ async def _request(
         # Again before the publish: a test asked for since the approval may still be running or
         # may have failed. The approval is not used, so the same one works once it succeeds.
         latest = await latest_test(ctx, _TARGET, workflow_id)
-        refusal = test_refusal(latest, required=True, step="confirm")
+        refusal = test_refusal(latest, kind="workflow", required=True, step="confirm")
         if refusal is not None:
             return {
                 "status": "test_not_passed",

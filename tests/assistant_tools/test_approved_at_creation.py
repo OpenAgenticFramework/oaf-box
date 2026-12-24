@@ -26,9 +26,9 @@ REQUESTS = [
 ]
 
 
-def _target(box: Box, tool: str) -> dict[str, Any]:
+def _target(box: Box, tool: str, *, tested: bool = True) -> dict[str, Any]:
     if tool.startswith("agents."):
-        return {"agent_id": box.api.add_agent()}
+        return {"agent_id": box.api.add_agent(tested=tested)}
     workflow_id = _with_graph(box)
     if tool == "workflows.request_triggers":
         box.api.workflows[workflow_id].update(state="published", published_version=1)

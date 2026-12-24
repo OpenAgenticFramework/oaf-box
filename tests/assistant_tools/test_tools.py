@@ -69,12 +69,13 @@ SCHEMA = {d.tool_id: d.schema_version for d in _descriptors()}
 class Box:
     """One assistant run's box: the fake API, the executor and the events it reported."""
 
-    def __init__(self) -> None:
+    def __init__(self, mode: str | None = "build_agent") -> None:
         self.api = FakeAssistantApi()
         self.events: list[tuple[str, dict[str, Any]]] = []
         self.executor = AssistantToolExecutor(
             self.api.client(),
             conversation_id=CONVERSATION_ID,
+            mode=mode,
             descriptors=_descriptors(),
             emit=lambda t, p: self.events.append((t, p)),
         )
@@ -202,7 +203,7 @@ def test_executor_offers_only_assistant_package_descriptors(box: Box) -> None:
 
 
 async def _each_tool(box: Box) -> dict[str, dict[str, Any]]:
-    agent = box.api.add_agent()
+    agent = box.api.add_agent(tested=True)
     return {
         "agents.list": {},
         "agents.get": {"agent_id": agent},
@@ -436,7 +437,7 @@ async def test_update_draft_refuses_them_in_the_module_too(changes: dict[str, An
         sent.append(step)
         return Answer({"id": "agt_1", "revision": 1})
 
-    ctx = Ctx(send=send, run_id="run_1", conversation_id=CONVERSATION_ID)
+    ctx = Ctx(send=send, run_id="run_1", conversation_id=CONVERSATION_ID, mode="build_agent")
     with pytest.raises(Failure) as refused:
         await agents.update_draft(ctx, {"agent_id": "agt_1", "changes": changes})
     assert refused.value.code == "tool.input_invalid" and sent == []
@@ -455,7 +456,7 @@ async def test_add_tool_cannot_turn_approval_off(box: Box) -> None:
 
 
 async def test_publish_tool_never_calls_publish_without_approved_action(box: Box) -> None:
-    agent = box.api.add_agent()
+    agent = box.api.add_agent(tested=True)
     other = box.api.add_agent("Other")
 
     asked = await box.run("agents.request_publish", agent_id=agent)
@@ -506,7 +507,7 @@ async def test_publish_tool_never_calls_publish_without_approved_action(box: Box
 
 
 async def test_publish_after_the_draft_moved_is_refused_and_never_retried(box: Box) -> None:
-    agent = box.api.add_agent()
+    agent = box.api.add_agent(tested=True)
     asked = await box.run("agents.request_publish", agent_id=agent)
     box.api.answer(asked.output["action_id"], "approve")
     box.api.bump(agent, prompt="edited after approval")
@@ -747,6 +748,7 @@ class Layout:
 
     def runner(self, client: Any, *, pins: list[ToolPin] | None = None, **kw: Any) -> Any:
         kw.setdefault("env", {})
+        kw.setdefault("mode", "build_agent")
         return assistant_tool_runner(
             client,
             conversation_id=CONVERSATION_ID,
@@ -911,7 +913,7 @@ async def test_an_agent_approval_not_made_by_this_run_is_never_used(
 ) -> None:
     """Fail closed: the action must name this run as its creator, exactly; a missing or null
     ``created_by_run`` is refused like another run's."""
-    agent = box.api.add_agent()
+    agent = box.api.add_agent(tested=True)
     args: dict[str, Any] = {"input": {}} if tool.endswith("test_run") else {}
     asked = await box.run(tool, agent_id=agent, **args)
     action_id = asked.output["action_id"]
@@ -939,7 +941,7 @@ async def test_a_person_editing_the_draft_is_a_plain_refusal_and_writes_nothing(
 
 
 async def test_an_approved_publish_refused_by_a_person_editing_says_so(box: Box) -> None:
-    agent = box.api.add_agent()
+    agent = box.api.add_agent(tested=True)
     asked = await box.run("agents.request_publish", agent_id=agent)
     box.api.answer(asked.output["action_id"], "approve")
     box.api.fail_next("publishAgent", "agent.locked")
@@ -1041,7 +1043,7 @@ async def test_a_request_tool_write_answered_5xx_is_an_unknown_outcome_result_no
     the platform may have saved it, and the run goes on. Before #627 it raised and the box exited
     70. The text tells the model to re-read before retrying; the field and its code are what the
     engine reads (OpenAgenticFramework#629). The line shown for the call keeps the API's code."""
-    agent = box.api.add_agent()
+    agent = box.api.add_agent(tested=True)
     box.api.fail_next("createPendingAction", code, status=status)
     result = await box.run("agents.request_publish", agent_id=agent)
     assert result.error is not None, result
@@ -1054,7 +1056,7 @@ async def test_a_request_tool_write_answered_5xx_is_an_unknown_outcome_result_no
 
 async def test_a_write_refused_429_is_a_plain_error(box: Box) -> None:
     """A 4xx the platform wrote means it did not take the write: a plain error, not unknown."""
-    agent = box.api.add_agent()
+    agent = box.api.add_agent(tested=True)
     box.api.fail_next("createPendingAction", "never.declared", status=429)
     result = await box.run("agents.request_publish", agent_id=agent)
     assert result.error is not None
@@ -1079,7 +1081,11 @@ async def test_an_answer_naming_the_unknown_outcome_code_never_raises(
     """The kernel admits the code only with the field. A refusal that names it is a plain failure,
     a read tool's 5xx too, and neither raises out of ``execute``."""
     tool, operation, args = (
-        ("agents.request_publish", "createPendingAction", {"agent_id": box.api.add_agent()})
+        (
+            "agents.request_publish",
+            "createPendingAction",
+            {"agent_id": box.api.add_agent(tested=True)},
+        )
         if status == 409
         else ("agents.list", "listAgents", {})
     )
@@ -1101,7 +1107,7 @@ async def test_a_read_tool_that_posts_never_reports_an_unknown_outcome(box: Box)
 
 
 async def test_a_write_that_timed_out_is_an_unknown_outcome_result(box: Box) -> None:
-    agent = box.api.add_agent()
+    agent = box.api.add_agent(tested=True)
     box.api.drops.append("createPendingAction")
     result = await box.run("agents.request_publish", agent_id=agent)
     assert result.error is not None
@@ -1128,7 +1134,10 @@ async def test_a_write_answered_a_bare_proxy_5xx_is_an_unknown_outcome_result() 
         await proxied.call("POST", "/v1/pending-actions", body={})
     assert caught.value.code is None and caught.value.status == 502
     executor = AssistantToolExecutor(
-        proxied, conversation_id=CONVERSATION_ID, descriptors=_descriptors()
+        proxied,
+        conversation_id=CONVERSATION_ID,
+        mode="build_workflow",
+        descriptors=_descriptors(),
     )
     result = await executor.execute(
         ToolCall(

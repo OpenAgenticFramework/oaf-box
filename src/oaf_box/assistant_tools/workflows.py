@@ -413,10 +413,48 @@ async def create(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     return {"workflow": workflow, "changed": True, "change": change}
 
 
+#: The web tools that reach a site only by its address. The ``http.*`` ones do too when given a
+#: ``url``; given a ``path`` they use the step's connection.
+_ADDRESS_ONLY_TOOLS = frozenset({"rss.read", "web.fetch"})
+_STEP_REACHES_NO_SITE = (
+    "a tool.call step cannot reach a site by its address, so {tool} would fail in every run: the "
+    "step was not saved. "
+)
+_READ_WITH_AN_AGENT = (
+    "To read a feed or page, make an agent with rss.read or web.fetch and the site's host in its "
+    "allowed_hosts, publish it, and use an agent.published step. To start the workflow from a "
+    "feed's new entries, use trigger.watcher"
+)
+_HTTP_TAKES_A_PATH = (
+    "To call an API or send something, give the step a connection_id and a path instead of a url. "
+)
+
+
+def _reaches_no_site(node: dict[str, Any]) -> None:
+    """Refuses a ``tool.call`` step that fails in every run (oaf-box#38): its box holds only the
+    routes of the step's own connection, never one to a site by its address. Only the step being
+    written is read, so a draft that already has one can still be changed."""
+    if as_dict(node.get("kind")).get("slug") != "tool.call":
+        return
+    settings = as_dict(node.get("settings"))
+    tool = as_dict(settings.get("tool")).get("tool_id")
+    by_url = "url" in as_dict(as_dict(settings.get("args")).get("fields"))
+    if not isinstance(tool, str) or tool not in _WEB_TOOLS:
+        return
+    if tool in _ADDRESS_ONLY_TOOLS:
+        fix = _READ_WITH_AN_AGENT
+    elif by_url:
+        fix = _HTTP_TAKES_A_PATH + _READ_WITH_AN_AGENT
+    else:
+        return
+    raise Failure("tool.input_invalid", _STEP_REACHES_NO_SITE.format(tool=tool) + fix)
+
+
 async def add_node(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     node: dict[str, Any] = {"id": args["node_id"], "kind": args["kind"]}
     node.update(pick(args, *NODE_FIELDS))
     node.setdefault("settings", {})
+    _reaches_no_site(node)
 
     def graph(current: dict[str, Any]) -> dict[str, Any] | None:
         nodes, edges = _nodes(current), _edges(current)
@@ -693,6 +731,7 @@ async def set_mapping(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         if settings.get(setting) == stored:
             return None
         target[0]["settings"] = {**settings, setting: stored}
+        _reaches_no_site(target[0])
         return {"nodes": nodes, "edges": edges}
 
     return await _change_graph(ctx, "workflows.set_mapping", args["workflow_id"], graph)

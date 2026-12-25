@@ -418,10 +418,15 @@ async def create(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
 _ADDRESS_ONLY_TOOLS = frozenset({"rss.read", "web.fetch"})
 _STEP_REACHES_NO_SITE = (
     "a tool.call step cannot reach a site by its address, so {tool} would fail in every run: the "
-    "step was not saved. Make an agent with rss.read or web.fetch and the site's host in its "
+    "step was not saved. "
+)
+_READ_WITH_AN_AGENT = (
+    "To read a feed or page, make an agent with rss.read or web.fetch and the site's host in its "
     "allowed_hosts, publish it, and use an agent.published step. To start the workflow from a "
-    "feed's new entries, use trigger.watcher. An http tool works in a step only with a "
-    "connection_id and a path"
+    "feed's new entries, use trigger.watcher"
+)
+_HTTP_TAKES_A_PATH = (
+    "To call an API or send something, give the step a connection_id and a path instead of a url. "
 )
 
 
@@ -434,8 +439,15 @@ def _reaches_no_site(node: dict[str, Any]) -> None:
     settings = as_dict(node.get("settings"))
     tool = as_dict(settings.get("tool")).get("tool_id")
     by_url = "url" in as_dict(as_dict(settings.get("args")).get("fields"))
-    if tool in _ADDRESS_ONLY_TOOLS or (tool in _WEB_TOOLS and by_url):
-        raise Failure("tool.input_invalid", _STEP_REACHES_NO_SITE.format(tool=tool))
+    if not isinstance(tool, str) or tool not in _WEB_TOOLS:
+        return
+    if tool in _ADDRESS_ONLY_TOOLS:
+        fix = _READ_WITH_AN_AGENT
+    elif by_url:
+        fix = _HTTP_TAKES_A_PATH + _READ_WITH_AN_AGENT
+    else:
+        return
+    raise Failure("tool.input_invalid", _STEP_REACHES_NO_SITE.format(tool=tool) + fix)
 
 
 async def add_node(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:

@@ -62,6 +62,8 @@ async def test_a_step_that_reaches_no_site_is_refused_with_what_to_use(
     assert settings["tool"]["tool_id"] in result.error.message
     assert "agent.published" in result.error.message and "allowed_hosts" in result.error.message
     assert "trigger.watcher" in result.error.message
+    http = settings["tool"]["tool_id"].startswith("http.")
+    assert ("connection_id and a path" in result.error.message) is http
     assert _updates(box) == 0
 
 
@@ -77,6 +79,18 @@ async def test_a_step_that_may_reach_its_site_is_added(box: Box, settings: dict[
     result = await _add(box, _with_graph(box), settings)
     assert result.error is None
     assert _sent_graph(box)["nodes"][-1]["settings"] == settings
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [{}, {"tool": None}, {"tool": {"tool_id": ["rss.read"]}}, {"tool": {"tool_id": {}}, "args": 1}],
+)
+async def test_settings_of_another_shape_are_left_to_the_api(
+    box: Box, settings: dict[str, Any]
+) -> None:
+    result = await _add(box, _with_graph(box), settings)
+    assert result.error is None
+    assert _updates(box) == 1
 
 
 async def test_a_url_set_on_an_http_step_is_refused(box: Box) -> None:

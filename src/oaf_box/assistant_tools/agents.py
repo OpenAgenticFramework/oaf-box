@@ -244,6 +244,23 @@ async def create(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     return {"agent": agent, "changed": True, "change": change}
 
 
+#: Said when ``changes`` carries ``tools`` (OpenAgenticFramework#67: a change of ``allowed_hosts``
+#: and ``tools`` together was refused as a field the schema does not name, and the assistant went on
+#: to send every field on its own). Only ``tools`` has to go apart.
+TOOLS_APART = (
+    "nothing was changed: tools is not set here. Add or remove each tool with agents.add_tool or "
+    "agents.remove_tool, and send all the other fields again in one agents.update_draft"
+)
+
+
+def input_hint(tool_id: str, args: dict[str, Any]) -> str | None:
+    """What to do instead, for an input the manifest schema refused, when there is one to say."""
+    changes = args.get("changes")
+    if tool_id == "agents.update_draft" and isinstance(changes, dict) and "tools" in changes:
+        return TOOLS_APART
+    return None
+
+
 async def update_draft(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     changes = args.get("changes")
     # Checked here, before any call, whatever the manifest schema already refused: only the

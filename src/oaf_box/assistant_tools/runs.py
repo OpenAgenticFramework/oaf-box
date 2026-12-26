@@ -18,11 +18,13 @@ from typing import Any
 from ._api import Ctx, Failure, pick
 
 __all__ = [
+    "ANSWER_MISMATCH",
     "EMPTY_OUTPUT",
     "ENDED",
     "FAILED_CALLS",
     "NOT_REACHED",
     "POLL_S",
+    "SCHEMA_INVALID",
     "card_line",
     "empty_output",
     "events",
@@ -126,9 +128,10 @@ FAILED_CALLS = (
 
 
 async def _failed_calls(ctx: Ctx, run_id: str, run: dict[str, Any]) -> dict[str, Any]:
-    """The ended run's failed tool calls, as ``{failed_tool_calls, note}``; nothing when there
-    are none or the run has not ended. ``events_not_all_read`` when the run has more events than
-    ``EVENT_PAGES`` pages hold: what was not read was not looked at."""
+    """The ended run's failed tool calls, as ``{failed_tool_calls, note}``, and a failed run's
+    ``why_failed``; nothing when there are none or the run has not ended.
+    ``events_not_all_read`` when the run has more events than ``EVENT_PAGES`` pages hold: what was
+    not read was not looked at."""
     if run.get("status") not in ENDED:
         return {}
     failed: list[dict[str, Any]] = []
@@ -138,6 +141,7 @@ async def _failed_calls(ctx: Ctx, run_id: str, run: dict[str, Any]) -> dict[str,
     children: list[str] = []
     step_nodes: dict[str, str] = {}
     address_only: list[str] = []
+    why: dict[str, Any] = {}
     for _ in range(EVENT_PAGES):
         page = await events(ctx, {"run_id": run_id, "limit": EVENT_PAGE_ROWS, **_after(after)})
         items = page.get("items")
@@ -159,6 +163,8 @@ async def _failed_calls(ctx: Ctx, run_id: str, run: dict[str, Any]) -> dict[str,
                         "message": error.get("message"),
                     }
                 )
+        if "why_failed" in page:
+            why = {k: page[k] for k in ("why_failed", "note")}
         after = page.get("next_after")
         if len(items) < EVENT_PAGE_ROWS or not after:
             break
@@ -173,7 +179,64 @@ async def _failed_calls(ctx: Ctx, run_id: str, run: dict[str, Any]) -> dict[str,
         found["links_not_read"] = url_steps
         note = LINKS_NOT_READ.format(steps=", ".join(url_steps))
         found["note"] = f"{found['note']} {note}" if "note" in found else note
+    if why and run.get("status") == "failed":
+        note = f"{why['note']} {found['note']}" if "note" in found else why["note"]
+        found.update(why_failed=why["why_failed"], note=note)
     return found
+
+
+#: ``why_failed`` for the two failures about an agent's output schema, which are opposites and were
+#: told apart by nobody (oaf-box#17): the assistant read ``request.validation field=schema`` as an
+#: answer that did not match, and its ``at=`` as a field the answer should have had.
+SCHEMA_INVALID = (
+    "This run failed because the agent's own output schema (output_schema) is not a valid JSON "
+    "Schema. The fault is {place}. The request was refused before the model was asked for its "
+    "final answer, so no answer was produced: do not say that the model's answer did not match, or "
+    "that a field was missing from it. If you wrote this output_schema earlier in this "
+    "conversation, say so and offer to fix it before anything else."
+)
+_PLACE = (
+    "at {at}: a place inside that schema, never a field the model should have answered "
+    "(<redacted> stands for a field name in the schema)"
+)
+_PLACE_ROOT = "at the top level of that schema"
+_PLACE_UNKNOWN = "somewhere in that schema: the run does not say where"
+ANSWER_MISMATCH = (
+    "This run failed because the model's final answer did not match the agent's output schema "
+    "(output_schema). The schema itself was accepted."
+)
+#: The engine's line for a model call refused before any provider was asked, as ``key=value`` words
+#: (oaf-engines ``_reason``). A line that quotes a provider has spaces and quotes in a value, so it
+#: never matches: ``field=schema`` in a provider's own words is not this failure.
+_REFUSED_REQUEST = re.compile(
+    r"the model call failed: request\.validation((?: [a-z_]+=[A-Za-z0-9_.,$/<>()-]+)+)"
+)
+
+
+def _why_failed(payload: dict[str, Any]) -> dict[str, Any]:
+    """``{why_failed, note}`` for a ``run.engine.failed`` event about the agent's output schema:
+    the schema is invalid (with ``at``, the place inside it, when the run says it), or the answer
+    did not match it. ``{}`` for any other failure, whose own code and message stand."""
+    code, message = payload.get("code"), payload.get("message")
+    if code == "engine.output_invalid":
+        return {
+            "why_failed": {"cause": "answer_did_not_match_output_schema"},
+            "note": ANSWER_MISMATCH,
+        }
+    match = _REFUSED_REQUEST.fullmatch(message) if isinstance(message, str) else None
+    if match is None:
+        return {}
+    said = dict(word.split("=", 1) for word in match.group(1).split())
+    if said.get("field") != "schema" or "provider_status" in said:
+        return {}
+    why = {"cause": "agent_output_schema_invalid", "answer_produced": False}
+    at = said.get("at")
+    if at is None:
+        place = _PLACE_UNKNOWN
+    else:
+        why["at_in_output_schema"] = at
+        place = _PLACE_ROOT if at == "(root)" else _PLACE.format(at=at)
+    return {"why_failed": why, "note": SCHEMA_INVALID.format(place=place)}
 
 
 #: Said with ``links_not_read`` (an RSS workflow build, 8 Dec 2026): the agent step was given the
@@ -342,7 +405,8 @@ async def events(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
     ``<epoch>.<seq>`` of the last event read; with no cursor in the answer the model guessed one
     (an event's id) and was refused ``run.event_cursor_invalid``. ``next_after`` is the last
     item's position, or the ``after`` it was given when there are no new events, and is left out
-    when the run has none at all."""
+    when the run has none at all. A page holding the engine's failure over the agent's output
+    schema also says which of the two it was (``_why_failed``)."""
     answer = await ctx.call(
         "runs.events", path={"run_id": args["run_id"]}, query=pick(args, "after", "limit")
     )
@@ -355,6 +419,10 @@ async def events(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         body["next_after"] = f"{last['epoch']}.{last['seq']}"
     elif "after" in args:
         body["next_after"] = args["after"]
+    for item in items if isinstance(items, list) else ():
+        if isinstance(item, dict) and item.get("type") == "run.engine.failed":
+            payload = item.get("payload")
+            body.update(_why_failed(payload) if isinstance(payload, dict) else {})
     return body
 
 

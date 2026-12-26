@@ -349,6 +349,9 @@ class AssistantToolExecutor:
         rule = schemas.violation(descriptor.input_schema, call.input)
         if rule is not None:
             detail = schemas.explain(descriptor.input_schema, call.input)
+            hint = agents.input_hint(call.tool_id, call.input)
+            if hint is not None:
+                detail = f"{detail}; {hint}" if detail else hint
             return self._failed(
                 "tool.input_invalid", schemas.message("input", rule, detail), started
             )

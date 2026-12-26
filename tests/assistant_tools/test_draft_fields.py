@@ -81,6 +81,40 @@ async def test_the_three_fields_reach_update_agent_draft(box: Box) -> None:
     )
 
 
+async def test_examples_hosts_and_a_tool_change_with_one_call_for_each_tool(box: Box) -> None:
+    """OpenAgenticFramework#67: ``tools`` beside other fields is refused whole, and the answer says
+    that only ``tools`` goes apart, so the other fields are still sent together."""
+    agent = box.api.add_agent(prompt="p", examples=[], allowed_hosts=[])
+    fields = {
+        "examples": [{"input": "a", "output": "b"}],
+        "allowed_hosts": ["feeds.example.org"],
+    }
+    refused = await box.run(
+        "agents.update_draft",
+        agent_id=agent,
+        changes={**fields, "tools": [{"tool_id": "rss.read"}]},
+    )
+    assert refused.error is not None and refused.error.code == "tool.input_invalid"
+    assert (refused.error.message or "").endswith(agents.TOOLS_APART)
+    assert box.api.requests == []
+
+    saved = await box.run("agents.update_draft", agent_id=agent, changes=fields)
+    added = await box.run("agents.add_tool", agent_id=agent, tool_id="rss.read")
+    assert (saved.error, added.error) == (None, None)
+    sent = [r.body for r in box.api.requests if r.operation == "updateAgentDraft"]
+    assert sent == [fields, {"tools": [{"tool_id": "rss.read"}]}]
+    stored = box.api.agents[agent]
+    assert {k: stored[k] for k in fields} == fields
+    assert [t["tool_id"] for t in stored["tools"]] == ["rss.read"]
+
+
+async def test_another_unknown_field_is_not_told_about_tools(box: Box) -> None:
+    agent = box.api.add_agent()
+    refused = await box.run("agents.update_draft", agent_id=agent, changes={"approval_off": True})
+    assert refused.error is not None and refused.error.code == "tool.input_invalid"
+    assert "agents.add_tool" not in (refused.error.message or "")
+
+
 async def test_only_the_fields_that_moved_are_sent(box: Box) -> None:
     agent = box.api.add_agent(allowed_hosts=["feeds.example.org"], output_schema=None)
     result = await box.run(

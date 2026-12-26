@@ -34,7 +34,8 @@ oaf-ext = "oaf_box.ext_cli:main"
 # Pinned by revision, as oaf-api and oaf-engines pin it: a tag can be moved and a box image is
 # built from this pin.
 #
-# This is oaf-kernel f5e86bb (oaf-kernel#58: ``IngestionOutcome.pages_without_text``, which the
+# This is oaf-kernel c9064af, whose output.webhook step posts to a path under an HTTP connection
+# (oaf-api#17). Before it, f5e86bb (oaf-kernel#58: ``IngestionOutcome.pages_without_text``, which the
 # knowledge ingestion now sends, and #59). Before it, oaf-kernel v0.10.0 (6f70389), which knows the web tools' codes tool.host_denied,
 # tool.page_not_found and tool.page_refused and the route free.* (OpenAgenticFramework#55).
 # Before it, 8f3d201 (oaf-kernel#29), which knows a frozen version's
@@ -67,7 +68,7 @@ oaf-ext = "oaf_box.ext_cli:main"
 # ledger rows its write markers do not name, oaf-engines#42); bc8b8d7 (oaf-kernel#248, M05's
 # ``RouteSpec.auth`` and M10's ``BrokerRoute.auth``, required on a connection route, oaf-runner#5);
 # ce1135b (oaf-kernel#234, M15's phase 4 workflow tools); and M09 step work (oaf-kernel#190).
-oaf-kernel = { git = "https://github.com/OpenAgenticFramework/oaf-kernel.git", rev = "f5e86bb8be94e60689a31c4020ae9bec7b75ccb8" }
+oaf-kernel = { git = "https://github.com/OpenAgenticFramework/oaf-kernel.git", rev = "c9064afe8817379310679b391c4ba86ba95fe4ea" }
 
 [dependency-groups]
 dev = [

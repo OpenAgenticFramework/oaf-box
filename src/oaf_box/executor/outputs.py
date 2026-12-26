@@ -4,8 +4,10 @@
 """The box output nodes (M08 catalogue; P4S-12), over resolved settings.
 
 * ``output.webhook`` — a JSON ``POST`` of the resolved ``body`` (``{}`` when unset) to the resolved
-  ``url``, through the pinned HTTP request tool, so it leaves through the broker like every other
-  call and is ledgered as a ``write_act``. The item gains ``webhook``: the tool's output.
+  ``path`` under the step's connection, through the pinned ``http.request`` version 2, so it leaves
+  through the broker like every other call and is ledgered as a ``write_act``. The step holds only
+  its connection's routes and a ``url`` is never read, so it reaches no other site (oaf-api#17).
+  The item gains ``webhook``: the tool's output.
 * ``output.write_file`` — the resolved ``content`` (text as UTF-8, anything else as compact JSON)
   stored as a run file named ``name`` of type ``content_type``, through M9's ledger like any write
   (pin ``file_pin(kind)``), so a re-claim never stores a second file; the item gains ``file``, a
@@ -56,12 +58,10 @@ async def webhook(
     body = settings.get("body", {})
     if not isinstance(body, dict):
         raise SettingInvalid("body")
-    args = {
-        "method": "POST",
-        "url": _text(settings, "url"),
-        "headers": {"Content-Type": "application/json"},
-        "body": json.dumps(body, separators=(",", ":"), ensure_ascii=False, allow_nan=False),
-    }
+    path = _text(settings, "path")
+    if not path.startswith("/"):
+        raise SettingInvalid("path")
+    args = {"method": "POST", "path": path, "json": body}
     return {**item, "webhook": await tools.call(pin, args, index)}
 
 

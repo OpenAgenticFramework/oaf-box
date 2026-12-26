@@ -129,3 +129,28 @@ async def test_a_draft_that_already_has_such_a_step_can_still_be_changed(box: Bo
     assert (await _add(box, wf, {}, set_kind)).error is None
     assert (await box.run("workflows.remove_node", workflow_id=wf, node_id="bad")).error is None
     assert [n["id"] for n in _sent_graph(box)["nodes"]] == ["start", "shape", "fetch"]
+
+
+HOOK = {"slug": "output.webhook", "version": 1}
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"url": "https://hooks.example.com/in"},
+        {"url": "https://hooks.example.com/in", "connection_id": "conn_1", "path": "/in"},
+    ],
+)
+async def test_a_webhook_step_given_a_url_is_refused_with_what_to_use(
+    box: Box, settings: dict[str, Any]
+) -> None:
+    """oaf-api#17: the step posts to a path under a connection; a site by its address has no way
+    out. The control is the same step with the path alone."""
+    wf = _with_graph(box)
+    result = await _add(box, wf, settings, HOOK)
+    assert result.error is not None and result.error.code == "tool.input_invalid"
+    for word in ("connection_id", "path", "post-from-an-unattended-workflow"):
+        assert word in result.error.message
+    assert _updates(box) == 0
+    taken = await _add(box, wf, {"connection_id": "conn_1", "path": "/in"}, HOOK)
+    assert taken.error is None and _updates(box) == 1

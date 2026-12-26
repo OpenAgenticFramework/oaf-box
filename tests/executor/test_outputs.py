@@ -3,7 +3,7 @@
 
 """Output nodes and step outputs: files by reference, large results as ``ItemsRef``."""
 
-import json
+from typing import Any
 
 import httpx
 import pytest
@@ -211,21 +211,67 @@ async def test_webhook_posts_json_through_the_pinned_http_tool_and_the_ledger(la
         assignment(
             "output.webhook",
             [{"n": 1}],
-            {"url": "https://hooks.example.com/in", "body": {"n": 1}},
+            {"path": "/in", "body": {"n": 1}},
             tool=HTTP,
         ),
     )
     await lab.executor(lab.box(), tools).run()
-    [sent] = tools.effects
-    assert sent == {
-        "method": "POST",
-        "url": "https://hooks.example.com/in",
-        "headers": {"Content-Type": "application/json"},
-        "body": json.dumps({"n": 1}, separators=(",", ":")),
-    }
+    assert tools.effects == [{"method": "POST", "path": "/in", "json": {"n": 1}}]
     assert tools.keys[0] is not None  # a ledgered write
     [result] = lab.api.orchestrator.step_results(lab.run_id)
     assert result.outputs["main"] == [{"n": 1, "webhook": {"status": 202}}]
+
+
+@pytest.mark.parametrize(
+    ("approval_off", "safe_after_untrusted", "sent"),
+    [(False, False, 0), (False, True, 0), (True, False, 0), (True, True, 1)],
+)
+async def test_a_webhook_of_an_untrusted_run_waits_for_a_person_unless_both_settings_are_on(
+    lab: Lab, approval_off: bool, safe_after_untrusted: bool, sent: int
+) -> None:
+    """A run a webhook or a watcher started has read content nobody here wrote. Its step leaves
+    the box waiting with one approval pending and nothing sent; the last row is the control."""
+    lab.allow(
+        HTTP,
+        approval_off=approval_off,
+        reconcile=False,
+        safe_after_untrusted=safe_after_untrusted,
+    )
+    lab.api.orchestrator._rows[lab.run_id].untrusted_input_seen = True
+    tools = StubTools((descriptor(HTTP, effect="write_act"),))
+    lab.api.orchestrator.assign_step(
+        lab.run_id, assignment("output.webhook", [{"n": 1}], {"path": "/in"}, tool=HTTP)
+    )
+    client = lab.box()
+    await lab.executor(client, tools).run()
+    assert len(tools.effects) == sent
+    assert client.waiting is (sent == 0)
+    assert len(await lab.pending("tool_approval")) == 1 - sent
+
+
+@pytest.mark.parametrize(
+    ("settings", "named"),
+    [
+        ({"url": "https://hooks.example.com/in"}, "path"),  # saved before the step took a path
+        ({"path": "https://hooks.example.com/in"}, "path"),
+        ({"path": "in"}, "path"),
+        ({"path": ""}, "path"),
+        ({"path": "/in", "body": [1]}, "body"),
+    ],
+)
+async def test_a_webhook_with_no_path_or_no_json_body_sends_nothing(
+    lab: Lab, settings: dict[str, Any], named: str
+) -> None:
+    lab.allow(HTTP, approval_off=True, reconcile=False, safe_after_untrusted=True)
+    tools = StubTools((descriptor(HTTP, effect="write_act"),))
+    lab.api.orchestrator.assign_step(
+        lab.run_id, assignment("output.webhook", [{"n": 1}], settings, tool=HTTP)
+    )
+    await lab.executor(lab.box(), tools).run()
+    [result] = lab.api.orchestrator.step_results(lab.run_id)
+    assert result.status == "failed" and tools.effects == []
+    [error] = result.item_errors
+    assert error.details == {"reason": "setting_invalid", "setting": named}
 
 
 async def test_message_sends_through_the_pinned_send_tool(lab: Lab) -> None:

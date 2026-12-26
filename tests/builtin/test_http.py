@@ -6,6 +6,8 @@ under the agent's HTTP connection; any status is a result; no credential from th
 
 import json
 
+import pytest
+
 from oaf_box.builtin.http import KEPT_HEADERS
 from oaf_box.library import route_env_name
 from tests.builtin.broker import Answer
@@ -144,3 +146,29 @@ async def test_http_tools_get_only_http_connection_and_credential_free_routes(
     )
     assert request.error is not None and request.error.code == "broker.destination_not_bound"
     assert not box.broker.seen
+
+
+@pytest.mark.parametrize(
+    ("path", "code", "reached"),
+    [
+        ("https://elsewhere.example.net/hook", "tool.input_invalid", None),
+        ("/https://elsewhere.example.net/hook", "tool.input_invalid", None),
+        ("@elsewhere.example.net/hook", "tool.input_invalid", None),
+        ("\\\\elsewhere.example.net\\hook", "tool.input_invalid", None),
+        ("/../../c/other.http/hook", "broker.path_refused", None),
+        ("/%2e%2e/%2e%2e/c/other.http/hook", "broker.path_refused", None),
+        ("/hook\r\nHost: elsewhere.example.net", "broker.upstream_unreachable", None),
+        # These two reach the broker, as a path of the connection's own site that it does not allow.
+        ("//elsewhere.example.net/hook", "broker.path_refused", "//elsewhere.example.net/hook"),
+        ("/hook?to=//elsewhere.example.net", "broker.path_refused", "/hook"),
+    ],
+)
+async def test_no_path_leaves_the_connection_it_is_sent_under(
+    box: Box, path: str, code: str, reached: str | None
+) -> None:
+    """What an ``output.webhook`` step sends (oaf-api#17): its path may come from a trigger's
+    content. It is refused in the box, or it reaches the connection's own route, whose site the
+    broker takes from the connection."""
+    result = await box.call("http.request", {"method": "POST", "path": path, "json": {"n": 1}})
+    assert result.error is not None and result.error.code == code
+    assert [(s.route, s.path) for s in box.broker.seen] == ([(HTTP, reached)] if reached else [])

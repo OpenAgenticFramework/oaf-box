@@ -20,7 +20,9 @@
 
 import hashlib
 import json
+import re
 from typing import Any
+from urllib.parse import quote
 
 from oaf_kernel.contracts.m05_tools import ToolResult
 from oaf_kernel.contracts.m09_orchestrator import FileRef, Item, ToolPin
@@ -45,11 +47,40 @@ FILE_KINDS = frozenset({"output.write_file", "output.artifact"})
 OUTPUT_KINDS = TOOL_OUTPUT_KINDS | FILE_KINDS
 
 
+_NEVER_IN_A_PATH = re.compile(r"[\x00-\x1f\x7f-\x9f\\]")
+_LONE_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
+#: What ``quote`` leaves as it is, beside letters, digits and ``_.-~``: RFC 3986's reserved
+#: characters without ``#``, ``[`` and ``]``, and ``%``, whose escapes were settled before.
+_KEPT = "/?:@!$&'()*+,;=%"
+
+
 def _text(settings: dict[str, Any], name: str) -> str:
     value = settings.get(name)
     if not isinstance(value, str) or not value:
         raise SettingInvalid(name)
     return value
+
+
+def _request_path(settings: dict[str, Any]) -> str:
+    """The step's path as a request line can carry it. Its text often comes from data, so what a
+    URL cannot hold is percent-encoded here, before the person who approves the call sees it: a
+    space, a letter outside ASCII, ``#`` (it would cut the rest off) and a ``%`` that starts no
+    escape. An escape already there is kept as it is, so nothing is encoded twice. In the query
+    ``://`` is encoded too, since the HTTP tool takes it anywhere for a full address.
+
+    No separator or dot is changed, so ``..`` reaches the broker's checks as it was written. A
+    control character or a ``\\`` is refused, never encoded into something that looks harmless."""
+    text = _text(settings, "path")
+    if not text.startswith("/") or _NEVER_IN_A_PATH.search(text):
+        raise SettingInvalid("path")
+    try:
+        encoded = quote(_LONE_PERCENT.sub("%25", text), safe=_KEPT)
+    except UnicodeEncodeError:  # half of a surrogate pair is no character
+        raise SettingInvalid("path") from None
+    path, mark, query = encoded.partition("?")
+    if "://" in path:
+        raise SettingInvalid("path")
+    return path + mark + query.replace("://", "%3A//")
 
 
 async def webhook(
@@ -58,10 +89,7 @@ async def webhook(
     body = settings.get("body", {})
     if not isinstance(body, dict):
         raise SettingInvalid("body")
-    path = _text(settings, "path")
-    if not path.startswith("/"):
-        raise SettingInvalid("path")
-    args = {"method": "POST", "path": path, "json": body}
+    args = {"method": "POST", "path": _request_path(settings), "json": body}
     return {**item, "webhook": await tools.call(pin, args, index)}
 
 

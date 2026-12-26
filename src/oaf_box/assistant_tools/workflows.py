@@ -736,7 +736,11 @@ async def set_mapping(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         # An object is a mapping and is stored as M08's ``Mapping`` (``{"fields": ...}``), the
         # shape of a mapping slot in every kind's settings schema; text and lists as they are.
         stored = {"fields": value} if isinstance(value, dict) else value
-        if settings.get(setting) == stored:
+        if slug == "output.webhook" and setting in ("connection_id", "path"):
+            # A step saved when it took a ``url`` is repaired by giving it these two: no tool
+            # removes a setting, and with the ``url`` left it could never be published.
+            settings = {k: v for k, v in settings.items() if k != "url"}
+        if settings == {**as_dict(target[0].get("settings")), setting: stored}:
             return None
         target[0]["settings"] = {**settings, setting: stored}
         _reaches_no_site(target[0])

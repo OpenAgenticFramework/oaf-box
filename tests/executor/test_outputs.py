@@ -256,6 +256,10 @@ async def test_a_webhook_of_an_untrusted_run_waits_for_a_person_unless_both_sett
         ({"path": "https://hooks.example.com/in"}, "path"),
         ({"path": "in"}, "path"),
         ({"path": ""}, "path"),
+        ({"path": "/https://hooks.example.com/in"}, "path"),
+        ({"path": "/a\r\nHost: other.example"}, "path"),
+        ({"path": "/a\x00"}, "path"),
+        ({"path": "/..\\..\\in"}, "path"),
         ({"path": "/in", "body": [1]}, "body"),
     ],
 )
@@ -272,6 +276,34 @@ async def test_a_webhook_with_no_path_or_no_json_body_sends_nothing(
     assert result.status == "failed" and tools.effects == []
     [error] = result.item_errors
     assert error.details == {"reason": "setting_invalid", "setting": named}
+
+
+@pytest.mark.parametrize(
+    ("given", "sent"),
+    [
+        ("/people/John Smith", "/people/John%20Smith"),
+        ("/people/niño?q=año nuevo", "/people/ni%C3%B1o?q=a%C3%B1o%20nuevo"),
+        ("/a%20b/%C3%B1", "/a%20b/%C3%B1"),  # already encoded: not encoded twice
+        ("/off/100%/x", "/off/100%25/x"),
+        ("/tags/C#", "/tags/C%23"),
+        ("/in?link=https://example.com/a", "/in?link=https%3A//example.com/a"),
+        ("/hooks/a.b-c_d~e/@me:1;v=2,3?x=1&y=2+3", "/hooks/a.b-c_d~e/@me:1;v=2,3?x=1&y=2+3"),
+        # The broker refuses these: they reach it as they were written.
+        ("/../x", "/../x"),
+        ("/%2e%2e/x", "/%2e%2e/x"),
+        ("//other.example/x", "//other.example/x"),
+    ],
+)
+async def test_a_webhooks_path_made_from_data_is_encoded_once(
+    lab: Lab, given: str, sent: str
+) -> None:
+    lab.allow(HTTP, approval_off=True, reconcile=False)
+    tools = StubTools((descriptor(HTTP, effect="write_act"),))
+    lab.api.orchestrator.assign_step(
+        lab.run_id, assignment("output.webhook", [{"n": 1}], {"path": given}, tool=HTTP)
+    )
+    await lab.executor(lab.box(), tools).run()
+    assert [e["path"] for e in tools.effects] == [sent]
 
 
 async def test_message_sends_through_the_pinned_send_tool(lab: Lab) -> None:

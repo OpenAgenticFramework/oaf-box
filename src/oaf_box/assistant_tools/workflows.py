@@ -428,15 +428,23 @@ _READ_WITH_AN_AGENT = (
 _HTTP_TAKES_A_PATH = (
     "To call an API or send something, give the step a connection_id and a path instead of a url. "
 )
+_WEBHOOK_TAKES_A_PATH = (
+    "an output.webhook step takes no url: it posts to a path under an HTTP connection, so the step "
+    "was not saved. Give it that connection's connection_id and a path from /. If the address "
+    "takes no key, see the recipe post-from-an-unattended-workflow"
+)
 
 
 def _reaches_no_site(node: dict[str, Any]) -> None:
-    """Refuses a ``tool.call`` step that fails in every run (oaf-box#38): its box holds only the
-    routes of the step's own connection, never one to a site by its address. Only the step being
-    written is read, so a draft that already has one can still be changed."""
-    if as_dict(node.get("kind")).get("slug") != "tool.call":
-        return
+    """Refuses a ``tool.call`` or ``output.webhook`` step that can never send (oaf-box#38): its box
+    holds only the routes of the step's own connection, never one to a site by its address. Only
+    the step being written is read, so a draft that already has one can still be changed."""
+    slug = as_dict(node.get("kind")).get("slug")
     settings = as_dict(node.get("settings"))
+    if slug == "output.webhook" and "url" in settings:
+        raise Failure("tool.input_invalid", _WEBHOOK_TAKES_A_PATH)
+    if slug != "tool.call":
+        return
     tool = as_dict(settings.get("tool")).get("tool_id")
     by_url = "url" in as_dict(as_dict(settings.get("args")).get("fields"))
     if not isinstance(tool, str) or tool not in _WEB_TOOLS:
@@ -728,7 +736,11 @@ async def set_mapping(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         # An object is a mapping and is stored as M08's ``Mapping`` (``{"fields": ...}``), the
         # shape of a mapping slot in every kind's settings schema; text and lists as they are.
         stored = {"fields": value} if isinstance(value, dict) else value
-        if settings.get(setting) == stored:
+        if slug == "output.webhook" and setting in ("connection_id", "path"):
+            # A step saved when it took a ``url`` is repaired by giving it these two: no tool
+            # removes a setting, and with the ``url`` left it could never be published.
+            settings = {k: v for k, v in settings.items() if k != "url"}
+        if settings == {**as_dict(target[0].get("settings")), setting: stored}:
             return None
         target[0]["settings"] = {**settings, setting: stored}
         _reaches_no_site(target[0])
@@ -856,9 +868,13 @@ async def request_test_run(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
 UNATTENDED_TRIGGERS = frozenset(
     {"trigger.schedule", "trigger.watcher", "trigger.webhook", "trigger.email"}
 )
-#: The steps whose own settings carry the approval pair (M08 catalogue: ``tool.call``) or whose
-#: tool is called with none (``output.message`` declares no pair, so it always asks).
-_TOOL_STEPS = frozenset({"tool.call", "output.message"})
+#: The steps whose own settings carry the approval pair (M08 catalogue: ``tool.call`` and
+#: ``output.webhook``) or whose tool is called with none (``output.message`` declares no pair, so
+#: it always asks).
+_TOOL_STEPS = frozenset({"tool.call", "output.webhook", "output.message"})
+#: The tool of a kind whose tool the platform chooses (``oaf_kernel.workflows.node_kinds.
+#: FIXED_TOOLS``; this package may not import the kernel, so a test holds the two together).
+_FIXED_TOOLS = {"output.webhook": "http.request"}
 
 _RUNS_WILL_WAIT = (
     "No publish card was created. This workflow runs by itself ({triggers}), so nobody is there "
@@ -1153,7 +1169,8 @@ class _Waits:
         )
 
     async def tool_step(self, step: str, slug: Any, settings: dict[str, Any]) -> None:
-        tool_id = _str(as_dict(settings.get("tool")).get("tool_id"))
+        # ``output.webhook`` names no tool: it is the platform's.
+        tool_id = _FIXED_TOOLS.get(slug) or _str(as_dict(settings.get("tool")).get("tool_id"))
         if tool_id is None:
             return  # a settings problem the draft already names
         if slug == "output.message":

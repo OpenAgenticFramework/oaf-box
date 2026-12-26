@@ -3,7 +3,7 @@
 
 """Output nodes and step outputs: files by reference, large results as ``ItemsRef``."""
 
-import json
+from typing import Any
 
 import httpx
 import pytest
@@ -211,21 +211,99 @@ async def test_webhook_posts_json_through_the_pinned_http_tool_and_the_ledger(la
         assignment(
             "output.webhook",
             [{"n": 1}],
-            {"url": "https://hooks.example.com/in", "body": {"n": 1}},
+            {"path": "/in", "body": {"n": 1}},
             tool=HTTP,
         ),
     )
     await lab.executor(lab.box(), tools).run()
-    [sent] = tools.effects
-    assert sent == {
-        "method": "POST",
-        "url": "https://hooks.example.com/in",
-        "headers": {"Content-Type": "application/json"},
-        "body": json.dumps({"n": 1}, separators=(",", ":")),
-    }
+    assert tools.effects == [{"method": "POST", "path": "/in", "json": {"n": 1}}]
     assert tools.keys[0] is not None  # a ledgered write
     [result] = lab.api.orchestrator.step_results(lab.run_id)
     assert result.outputs["main"] == [{"n": 1, "webhook": {"status": 202}}]
+
+
+@pytest.mark.parametrize(
+    ("approval_off", "safe_after_untrusted", "sent"),
+    [(False, False, 0), (False, True, 0), (True, False, 0), (True, True, 1)],
+)
+async def test_a_webhook_of_an_untrusted_run_waits_for_a_person_unless_both_settings_are_on(
+    lab: Lab, approval_off: bool, safe_after_untrusted: bool, sent: int
+) -> None:
+    """A run a webhook or a watcher started has read content nobody here wrote. Its step leaves
+    the box waiting with one approval pending and nothing sent; the last row is the control."""
+    lab.allow(
+        HTTP,
+        approval_off=approval_off,
+        reconcile=False,
+        safe_after_untrusted=safe_after_untrusted,
+    )
+    lab.api.orchestrator._rows[lab.run_id].untrusted_input_seen = True
+    tools = StubTools((descriptor(HTTP, effect="write_act"),))
+    lab.api.orchestrator.assign_step(
+        lab.run_id, assignment("output.webhook", [{"n": 1}], {"path": "/in"}, tool=HTTP)
+    )
+    client = lab.box()
+    await lab.executor(client, tools).run()
+    assert len(tools.effects) == sent
+    assert client.waiting is (sent == 0)
+    assert len(await lab.pending("tool_approval")) == 1 - sent
+
+
+@pytest.mark.parametrize(
+    ("settings", "named"),
+    [
+        ({"url": "https://hooks.example.com/in"}, "path"),  # saved before the step took a path
+        ({"path": "https://hooks.example.com/in"}, "path"),
+        ({"path": "in"}, "path"),
+        ({"path": ""}, "path"),
+        ({"path": "/https://hooks.example.com/in"}, "path"),
+        ({"path": "/a\r\nHost: other.example"}, "path"),
+        ({"path": "/a\x00"}, "path"),
+        ({"path": "/..\\..\\in"}, "path"),
+        ({"path": "/in", "body": [1]}, "body"),
+    ],
+)
+async def test_a_webhook_with_no_path_or_no_json_body_sends_nothing(
+    lab: Lab, settings: dict[str, Any], named: str
+) -> None:
+    lab.allow(HTTP, approval_off=True, reconcile=False, safe_after_untrusted=True)
+    tools = StubTools((descriptor(HTTP, effect="write_act"),))
+    lab.api.orchestrator.assign_step(
+        lab.run_id, assignment("output.webhook", [{"n": 1}], settings, tool=HTTP)
+    )
+    await lab.executor(lab.box(), tools).run()
+    [result] = lab.api.orchestrator.step_results(lab.run_id)
+    assert result.status == "failed" and tools.effects == []
+    [error] = result.item_errors
+    assert error.details == {"reason": "setting_invalid", "setting": named}
+
+
+@pytest.mark.parametrize(
+    ("given", "sent"),
+    [
+        ("/people/John Smith", "/people/John%20Smith"),
+        ("/people/niño?q=año nuevo", "/people/ni%C3%B1o?q=a%C3%B1o%20nuevo"),
+        ("/a%20b/%C3%B1", "/a%20b/%C3%B1"),  # already encoded: not encoded twice
+        ("/off/100%/x", "/off/100%25/x"),
+        ("/tags/C#", "/tags/C%23"),
+        ("/in?link=https://example.com/a", "/in?link=https%3A//example.com/a"),
+        ("/hooks/a.b-c_d~e/@me:1;v=2,3?x=1&y=2+3", "/hooks/a.b-c_d~e/@me:1;v=2,3?x=1&y=2+3"),
+        # The broker refuses these: they reach it as they were written.
+        ("/../x", "/../x"),
+        ("/%2e%2e/x", "/%2e%2e/x"),
+        ("//other.example/x", "//other.example/x"),
+    ],
+)
+async def test_a_webhooks_path_made_from_data_is_encoded_once(
+    lab: Lab, given: str, sent: str
+) -> None:
+    lab.allow(HTTP, approval_off=True, reconcile=False)
+    tools = StubTools((descriptor(HTTP, effect="write_act"),))
+    lab.api.orchestrator.assign_step(
+        lab.run_id, assignment("output.webhook", [{"n": 1}], {"path": given}, tool=HTTP)
+    )
+    await lab.executor(lab.box(), tools).run()
+    assert [e["path"] for e in tools.effects] == [sent]
 
 
 async def test_message_sends_through_the_pinned_send_tool(lab: Lab) -> None:

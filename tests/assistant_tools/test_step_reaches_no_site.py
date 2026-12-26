@@ -129,3 +129,76 @@ async def test_a_draft_that_already_has_such_a_step_can_still_be_changed(box: Bo
     assert (await _add(box, wf, {}, set_kind)).error is None
     assert (await box.run("workflows.remove_node", workflow_id=wf, node_id="bad")).error is None
     assert [n["id"] for n in _sent_graph(box)["nodes"]] == ["start", "shape", "fetch"]
+
+
+HOOK = {"slug": "output.webhook", "version": 1}
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"url": "https://hooks.example.com/in"},
+        {"url": "https://hooks.example.com/in", "connection_id": "conn_1", "path": "/in"},
+    ],
+)
+async def test_a_webhook_step_given_a_url_is_refused_with_what_to_use(
+    box: Box, settings: dict[str, Any]
+) -> None:
+    """oaf-api#17: the step posts to a path under a connection; a site by its address has no way
+    out. The control is the same step with the path alone."""
+    wf = _with_graph(box)
+    result = await _add(box, wf, settings, HOOK)
+    assert result.error is not None and result.error.code == "tool.input_invalid"
+    for word in ("connection_id", "path", "post-from-an-unattended-workflow"):
+        assert word in result.error.message
+    assert _updates(box) == 0
+    taken = await _add(box, wf, {"connection_id": "conn_1", "path": "/in"}, HOOK)
+    assert taken.error is None and _updates(box) == 1
+
+
+async def test_an_old_webhook_step_is_repaired_by_setting_its_connection_and_path(box: Box) -> None:
+    """A draft saved when the step took a ``url``. No tool removes a setting, so writing either of
+    the two drops it; the other settings stay."""
+    wf = _with_graph(box)
+    graph = box.api.workflows[wf]["graph"]
+    old = {
+        "id": "hook",
+        "kind": HOOK,
+        "mode": "per_item",
+        "settings": {"url": "https://hooks.example.com/in", "body": {"fields": {"n": "item.n"}}},
+        "position": {"x": 0, "y": 240},
+    }
+    box.api.bump_workflow(wf, graph={**graph, "nodes": [*graph["nodes"], old]})
+    for setting, value in (
+        ("path", "/in"),
+        ("connection_id", "conn_1"),
+        ("body", {"text": "item.t"}),
+    ):
+        result = await box.run(
+            "workflows.set_mapping", workflow_id=wf, node_id="hook", setting=setting, value=value
+        )
+        assert result.error is None, setting
+    [hook] = [n for n in _sent_graph(box)["nodes"] if n["id"] == "hook"]
+    assert hook["settings"] == {
+        "path": "/in",
+        "connection_id": "conn_1",
+        "body": {"fields": {"text": "item.t"}},
+    }
+
+
+async def test_only_a_webhook_step_loses_a_url_that_way(box: Box) -> None:
+    wf = _with_graph(box)
+    graph = box.api.workflows[wf]["graph"]
+    other = {
+        "id": "keep",
+        "kind": {"slug": "data.set", "version": 1},
+        "mode": "per_item",
+        "settings": {"url": "x"},
+        "position": {"x": 0, "y": 240},
+    }
+    box.api.bump_workflow(wf, graph={**graph, "nodes": [*graph["nodes"], other]})
+    await box.run(
+        "workflows.set_mapping", workflow_id=wf, node_id="keep", setting="path", value="/in"
+    )
+    [kept] = [n for n in _sent_graph(box)["nodes"] if n["id"] == "keep"]
+    assert kept["settings"] == {"url": "x", "path": "/in"}

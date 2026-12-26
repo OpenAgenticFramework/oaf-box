@@ -23,7 +23,9 @@ about again. The card then says it too.
 from typing import Any
 
 import pytest
+from oaf_kernel.workflows.node_kinds import FIXED_TOOLS
 
+from oaf_box.assistant_tools import workflows
 from tests.assistant_tools.test_tools import SCHEMA, Box
 
 #: Written out, not imported: the words the model reads are the expectation.
@@ -629,3 +631,32 @@ async def test_agents_in_a_cycle_report_each_step_whichever_is_read_first() -> N
         ("on_a", "http.request"),
         ("on_b", "http.request"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("settings", "waits"),
+    [
+        ({}, True),
+        ({"safe_after_untrusted": True}, True),
+        ({"approval_off": True}, True),
+        ({"approval_off": True, "safe_after_untrusted": True}, False),
+    ],
+)
+async def test_a_webhook_step_waits_as_a_tool_call_step_does(
+    settings: dict[str, Any], waits: bool
+) -> None:
+    """``output.webhook`` names no tool, so the platform's is read for it (oaf-api#17)."""
+    box = Box()
+    box.api.tool_effects["http.request"] = "write_act"
+    step = _node("post", "output.webhook", {"connection_id": "conn_1", "path": "/hook", **settings})
+    out = await _ask(box, _workflow(box, "trigger.watcher", step))
+    if waits:
+        assert out["waits"] == [
+            {"step": "post", "tool": "http.request", "fix": STEP_FIX.format(step="post")}
+        ]
+    else:
+        assert out["status"] == "waiting_for_approval"
+
+
+def test_the_platforms_tool_of_a_step_is_the_kernels() -> None:
+    assert {k: t.tool_id for k, t in FIXED_TOOLS.items()} == workflows._FIXED_TOOLS

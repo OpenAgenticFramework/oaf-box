@@ -21,6 +21,7 @@ rule is ``output_too_large``. "Cannot create a process or thread" anywhere in th
 ``process_limit``. Nothing is carried to the next invocation: the next one is a new process.
 """
 
+import contextlib
 import errno
 import io
 import json
@@ -191,6 +192,11 @@ def _run(job: dict[str, Any], log: _Log) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
+    # When the container is out of memory, this process and its children go before the code runner,
+    # which is PID 1: its end takes the container with it. Not in ``limits``: the runner is not
+    # dumpable, so its child cannot write this file until it has run Python.
+    with contextlib.suppress(OSError):
+        Path("/proc/self/oom_score_adj").write_text("1000")
     channel = socket.socket(fileno=int(args[0]))
     job = recv_message(channel, MAX_ANSWER_FRAME_BYTES)
     import oaf_box.oaf as helper

@@ -122,6 +122,17 @@ def descendants(root: int | None = None) -> set[int]:
     return below
 
 
+def _kill_group(process: "subprocess.Popen[bytes]") -> None:
+    """Kill the invocation's process group with one signal: ``limits`` made it its own session. A
+    fork cannot outrun one signal, and nothing has to be read first: a fork bomb that also fills the
+    container's memory makes ``_kill_new``'s walk of ``/proc`` take longer than the executor waits
+    for the answer (oaf-runner#15). ``_kill_new`` still finds what left the group."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass  # nothing of it is left
+
+
 def _kill_new(before: set[int]) -> None:
     """Kill and reap every descendant that was not there before the invocation, until none is
     left (a process forking while it is killed is caught by the next round)."""
@@ -230,6 +241,8 @@ def invoke(
             except OSError:
                 return _ended(process, timeout_s)
     finally:
+        if process is not None:
+            _kill_group(process)
         _kill_new(before)
         if process is not None and process.returncode is None:
             try:

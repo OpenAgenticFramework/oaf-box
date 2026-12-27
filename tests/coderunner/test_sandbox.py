@@ -236,6 +236,66 @@ def run(item):
             raise AssertionError(f"grandchild {pid} outlived its invocation")
 
 
+async def test_the_process_group_is_killed_before_the_walk_of_proc(
+    lab: Lab, runner: Runner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The walk is slow when a fork bomb fills the container's memory, so the processes the code
+    forked are already dead when it starts (oaf-runner#15)."""
+    import time
+
+    pidfile = tmp_path / "forked.pid"
+    source = """
+import os, time
+def run(item):
+    child = os.fork()
+    if child == 0:
+        time.sleep(120)
+    with open(item["pidfile"], "w") as handle:
+        handle.write(str(child))
+    return {"ok": True}
+"""
+    walk = server._kill_new
+    dead_before_the_walk: list[bool] = []
+
+    def gone(pid: int) -> bool:
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            return True
+        return stat[stat.rindex(")") + 2] in "ZX"
+
+    def watched(before: set[int]) -> None:
+        pid = int(pidfile.read_text())
+        deadline = time.monotonic() + 3
+        while not gone(pid) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        dead_before_the_walk.append(gone(pid))
+        walk(before)
+
+    monkeypatch.setattr(server, "_kill_new", watched)
+    result = await _run_code(lab, runner, source, [{"pidfile": str(pidfile)}])
+    assert result.outputs["main"] == [{"ok": True}]
+    assert dead_before_the_walk == [True]
+
+
+async def test_out_of_memory_takes_the_code_before_the_runner(lab: Lab, runner: Runner) -> None:
+    """The kernel's out-of-memory kill prefers the invocation and what it forks: the code runner is
+    PID 1 in its container, and its end is the container's (oaf-runner#15)."""
+    source = """
+import os
+def run(item):
+    read, write = os.pipe()
+    if os.fork() == 0:
+        os.write(write, open("/proc/self/oom_score_adj").read().encode())
+        os._exit(0)
+    own = open("/proc/self/oom_score_adj").read()
+    return {"own": int(own), "forked": int(os.read(read, 16))}
+"""
+    result = await _run_code(lab, runner, source, [{}])
+    assert result.outputs["main"] == [{"own": 1000, "forked": 1000}]
+    assert int(Path("/proc/self/oom_score_adj").read_text()) < 1000
+
+
 async def test_user_code_cannot_read_the_channel_secret(lab: Lab, runner: Runner) -> None:
     """The runner removed its copy of the secret and is not dumpable before any code ran, so code
     of the same user can neither read the file nor the runner's memory or environment."""

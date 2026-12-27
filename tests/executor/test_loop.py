@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
-from oaf_box.agent.errors import EXIT_OK
+from oaf_box.agent.errors import EXIT_OK, Unreachable
 from oaf_box.agent.main import run_box
 from oaf_box.diagnostic.runner import run_by_kind
 from oaf_box.executor import ExecutorLoop, box_tool_runner, run_workflow
@@ -62,6 +62,28 @@ async def test_a_lost_step_work_answer_is_asked_again_with_the_same_key(lab: Lab
     assert asked == ["key-a", "key-a", "key-b", "key-c"]
     results = lab.api.orchestrator.step_results(lab.run_id)
     assert [r.outputs["main"] for r in results] == [[{"n": 1}], [{"n": 2}]]
+
+
+async def test_a_step_that_does_not_name_its_connection_is_asked_for_again(lab: Lab) -> None:
+    """An M9 from before ``connection_id``, not yet replaced by the upgrade: the same key is asked
+    again until the answer says which connection, or none, and the step is run once."""
+    lab.api.orchestrator.assign_step(lab.run_id, assignment("data.set", [{"n": 1}], {"fields": {}}))
+    lab.api.m9_before_connection_id = 2
+    keys = iter(["key-a", "key-b", "key-c"])
+    client = lab.box()
+    await ExecutorLoop(client, StubTools(()), sleep=lab.api.sleep, new_key=lambda: next(keys)).run()
+    asked = [r for r in lab.api.requests if r.url.path.endswith("/step-work")]
+    assert [r.headers["idempotency-key"] for r in asked] == ["key-a"] * 3 + ["key-b"]
+    assert {r.headers["step-connection"] for r in asked} == {"named"}
+    assert len(lab.api.orchestrator.step_results(lab.run_id)) == 1
+
+
+async def test_a_step_that_never_names_its_connection_is_never_run(lab: Lab) -> None:
+    lab.api.orchestrator.assign_step(lab.run_id, assignment("data.set", [{"n": 1}], {"fields": {}}))
+    lab.api.m9_before_connection_id = 1_000
+    with pytest.raises(Unreachable, match="does not name its connection"):
+        await lab.executor(lab.box(), StubTools(())).run()
+    assert lab.api.orchestrator.step_results(lab.run_id) == []
 
 
 async def test_a_lost_report_answer_is_not_a_failure(lab: Lab) -> None:

@@ -281,13 +281,16 @@ class ExecutorLoop:
     async def _step_tools(
         self, assignment: StepAssignment, kind: str, items: list[Item]
     ) -> StepTools:
-        """This step's tools. A route that is not this box's own, or a package the library refuses,
-        fails the whole step before any item runs; a step that calls no tool prepares nothing."""
+        """This step's tools. A route that is not its node's connection's or not this box's own, or
+        a package the library refuses, fails the whole step before any item runs; a step that calls
+        no tool prepares nothing."""
         timeout_s = float(assignment.timeout_s)
         called = kind in TOOL_KINDS and (bool(items) or assignment.mode == "all_items")
         pin = assignment.tool if called else None
         try:
-            routes = step_routes(assignment.routes, self.client.tokens.broker_url)
+            routes = step_routes(
+                assignment.routes, self.client.tokens.broker_url, assignment.connection_id
+            )
             runner = await self.tools.for_step(pin, routes, timeout_s)
         except ItemFailed as failure:
             raise _StepFailed(_item_error(failure, None)) from None

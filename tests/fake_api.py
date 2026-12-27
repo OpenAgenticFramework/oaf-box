@@ -138,6 +138,8 @@ class FakeApi:
         self.downloads = 0
         #: The next ``reportStepResult`` is recorded by M9 and its answer lost.
         self.lose_next_result_answer = False
+        #: This many ``getStepWork`` answers come from an M9 that has no ``connection_id`` yet.
+        self.m9_before_connection_id = 0
         self.transport = httpx.MockTransport(self._handle)
 
     # ------------------------------------------------------------------ set-up
@@ -375,7 +377,11 @@ class FakeApi:
             assignment = await o.get_step_work(ctx, run_id, body["fencing"], key)
             if assignment is None:
                 return httpx.Response(204)
-            return _json(200, assignment.model_dump(mode="json", by_alias=True))
+            # As M9's door: a box that does not say it reads ``connection_id`` is not sent it.
+            older = request.headers.get("step-connection") != "named"
+            left_out = {"connection_id"} if older or self.m9_before_connection_id > 0 else None
+            self.m9_before_connection_id -= 1
+            return _json(200, assignment.model_dump(mode="json", by_alias=True, exclude=left_out))
         if len(rest) == 3 and rest[0] == "steps" and rest[2] == "result" and method == "POST":
             await o.report_step_result(
                 ctx, run_id, rest[1], body["fencing"], StepResult.model_validate(body["result"])

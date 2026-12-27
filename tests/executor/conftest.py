@@ -135,7 +135,11 @@ def assignment(
     threshold: int = 10 * 1_048_576,
     timeout_s: int = 300,
     routes: list[StepRoute] | None = None,
+    connection_id: str | None = None,
 ) -> StepAssignment:
+    """The node names ``connection_id``, by default the one its first route is of."""
+    if connection_id is None and routes:
+        connection_id = routes[0].connection_id
     return StepAssignment(
         step_id=new_id("stp"),
         node_id=kind.replace(".", "_"),
@@ -148,6 +152,7 @@ def assignment(
         attempt=1,
         timeout_s=timeout_s,
         item_reference_threshold_bytes=threshold,
+        connection_id=connection_id,
         routes=routes or [],
     )
 

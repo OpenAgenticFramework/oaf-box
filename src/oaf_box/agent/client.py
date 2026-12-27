@@ -36,6 +36,8 @@ from urllib.parse import urlsplit
 
 import httpx
 from oaf_kernel.contracts.m09_orchestrator import (
+    STEP_CONNECTION_HEADER,
+    STEP_CONNECTION_NAMED,
     LedgerDecision,
     OperationOutcome,
     PendingActionCreate,
@@ -711,15 +713,24 @@ class BoxClient:
 
     async def get_step_work(self, idempotency_key: str) -> StepAssignment | None:
         """``getStepWork``: the next box step, or ``None`` (204). A repeat with the same key at the
-        same fencing answers the same assignment (P4S-18)."""
+        same fencing answers the same assignment (P4S-18).
+
+        The header says this box reads ``connection_id``. An answer without it is from an M9 of
+        before the field, which an upgrade has not replaced yet: ``Unreachable``, so the caller asks
+        again with the same key and the step is never run unchecked."""
         answer = await self._api(
             "POST",
             f"/v1/runs/{self.run_id}/step-work",
             body={"fencing": self.fencing},
-            headers={"Idempotency-Key": idempotency_key},
+            headers={
+                "Idempotency-Key": idempotency_key,
+                STEP_CONNECTION_HEADER: STEP_CONNECTION_NAMED,
+            },
         )
         if answer is None:
             return None
+        if isinstance(answer, dict) and "connection_id" not in answer:
+            raise Unreachable(200, "getStepWork answered a step that does not name its connection")
         return StepAssignment.model_validate(answer)
 
     def _step_result_body(self, result: StepResult) -> dict[str, Any]:

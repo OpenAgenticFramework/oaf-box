@@ -40,7 +40,7 @@ from oaf_kernel.contracts.m09_orchestrator import (
 from oaf_kernel.errors import ApiError
 from oaf_kernel.packages.verify import root_fingerprint
 from oaf_kernel.testing.m05_packages import TestKey, default_trust
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from oaf_box.agent.client import BoxClient
 from oaf_box.broker_access import DirectAccess
@@ -444,10 +444,11 @@ def test_step_routes_admits_the_boxs_own_and_needs_a_broker() -> None:
     route = StepRoute(
         route="con_a.http", base_url="http://broker:8080/c/con_a.http/", connection_id="con_a"
     )
-    assert step_routes([route], "http://broker:8080") == {
+    assert step_routes([route], "http://broker:8080", "con_a") == {
         "con_a.http": "http://broker:8080/c/con_a.http"
     }
-    assert step_routes([], None) == {}
+    assert step_routes([], None, None) == {}
+    assert step_routes([], None, "con_a") == {}
     spelled = route.model_copy(update={"base_url": "None/c/con_a.http"})
     for routes, url in (
         ([route], None),
@@ -455,8 +456,58 @@ def test_step_routes_admits_the_boxs_own_and_needs_a_broker() -> None:
         ([route, route], "http://broker:8080"),
     ):
         with pytest.raises(ItemFailed) as refused:
-            step_routes(routes, url)
+            step_routes(routes, url, "con_a")
         assert refused.value.tool_code == "broker.destination_not_bound"
+
+
+@pytest.mark.parametrize("named", ["con_b", "con", "", None])
+def test_step_routes_refuses_a_route_of_a_connection_the_node_does_not_name(
+    named: str | None,
+) -> None:
+    """The route is whole and this box's own; only its connection is not the node's."""
+    route = StepRoute(
+        route="con_a.http", base_url="http://broker:8080/c/con_a.http", connection_id="con_a"
+    )
+    # The same route under the node's own connection id, its name still another's: the name is what
+    # the broker reads.
+    relabelled = route.model_copy(update={"connection_id": named})
+    for given in (route, relabelled):
+        with pytest.raises(ItemFailed) as refused:
+            step_routes([given], "http://broker:8080", named)
+        assert refused.value.tool_code == "broker.destination_not_bound"
+
+
+async def test_a_step_whose_routes_are_another_connections_fails_before_anything_runs(
+    world: World,
+) -> None:
+    """The box's own check, beside the model's: a step object that got past it. The routes agree
+    with each other, and this broker would serve them to this run."""
+    mounted = world.mounted()
+    record = world.root / "ran"
+    wrong = call(
+        pin(mounted, "acme.seen"),
+        {"record": str(record)},
+        routes=[world.route("con_beta.github_api"), world.route("con_beta.http")],
+    ).model_copy(update={"connection_id": "con_alpha"})
+    loop = ExecutorLoop(world.client(), world.library(), sleep=world.lab.api.sleep)
+    assert failed(await loop.run_step(wrong)) == (
+        "step.tool_error",
+        {"reason": "route_refused", "tool_code": "broker.destination_not_bound"},
+    )
+    assert not record.exists() and world.venvs == []
+    assert world.broker.injected == [] and world.broker.refused == []
+
+
+async def test_a_step_sent_with_another_connections_routes_is_refused_as_it_is_read(
+    world: World,
+) -> None:
+    """The same step on the wire: the model refuses it, so no part of it is run."""
+    step = call(THIRD_PARTY, routes=[world.route("con_beta.github_api")]).model_copy(
+        update={"connection_id": "con_alpha"}
+    )
+    world.lab.api.orchestrator.assign_step(world.lab.run_id, step)
+    with pytest.raises(ValidationError, match="the connection its node names"):
+        await world.client().get_step_work("one")
 
 
 async def test_another_runs_route_is_refused_and_nothing_is_injected(world: World) -> None:

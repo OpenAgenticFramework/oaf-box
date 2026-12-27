@@ -10,11 +10,11 @@ verifies it (the runner-supplied trust root, the signature, the identity digest,
 and answers a runner that holds **that package alone** and **these routes alone**. A package
 refused once stays refused for the box's life; it is never installed twice.
 
-``step_routes`` is what a step's routes must be before any is used. A ``StepAssignment`` cannot say
-which connection its node names, so the box takes M9's word for that; what it checks itself is that
-each route's address is **this box's own broker, under the route's own name**. Otherwise the broker
-token, which a tool sends to whatever address it is given, could be sent to another route or another
-host.
+``step_routes`` is what a step's routes must be before any is used: each one of the connection its
+node names (``StepAssignment.connection_id``, M09 *Amendments (2026-12-26,
+OpenAgenticFramework#31)*), and each address **this box's own broker, under the route's own name**.
+Otherwise the broker token, which a tool sends to whatever address it is given, could be sent to
+another route or another host.
 """
 
 import asyncio
@@ -45,14 +45,19 @@ class RunTools(Protocol):
     ) -> ToolRunnerLike: ...
 
 
-def step_routes(routes: Sequence[StepRoute], broker_url: str | None) -> dict[str, str]:
-    """The step's routes as name to base URL, or ``ItemFailed`` when any is not a route of this
-    box's own broker under its own name. All or none: a step is never run with some of them."""
+def step_routes(
+    routes: Sequence[StepRoute], broker_url: str | None, connection_id: str | None
+) -> dict[str, str]:
+    """The step's routes as name to base URL, or ``ItemFailed`` when any is not a route of the
+    node's own ``connection_id``, on this box's own broker, under its own name. All or none: a step
+    is never run with some of them."""
     given: dict[str, str] = {}
     for route in routes:
         own = f"{broker_url}/c/{route.route}"
         named = _ROUTE_NAME.fullmatch(route.route) is not None and route.route not in given
-        if broker_url is None or not named or route.base_url.rstrip("/") != own:
+        # The name is what the broker reads, so the name is compared, not only the field beside it.
+        mine = route.connection_id == connection_id == route.route.partition(".")[0]
+        if broker_url is None or not mine or not named or route.base_url.rstrip("/") != own:
             raise ItemFailed("route_refused", "broker.destination_not_bound")
         given[route.route] = own
     return given

@@ -360,7 +360,10 @@ async def test_update_node_cannot_change_a_step_kind(box: Box) -> None:
     """A step of another kind is a different step, so ``kind`` is not an input here."""
     wf = _with_graph(box)
     result = await box.run("workflows.update_node", workflow_id=wf, node_id="shape", kind=MANUAL)
-    assert result.error is not None
+    # The code, not merely an error: a bare "something failed" also passes when the tool is absent
+    # altogether, which answers tool.not_found with an empty message.
+    assert result.error is not None and result.error.code == "tool.input_invalid"
+    assert "node_id" in result.error.message  # the schema ran and named its own fields
     assert "updateWorkflowDraft" not in box.api.operations()  # refused before anything was sent
 
 

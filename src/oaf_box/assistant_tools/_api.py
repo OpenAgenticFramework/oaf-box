@@ -83,6 +83,7 @@ STEPS: dict[str, str] = {
     "workflows.get": "getWorkflow",
     "workflows.add_node": "updateWorkflowDraft",
     "workflows.remove_node": "updateWorkflowDraft",
+    "workflows.update_node": "updateWorkflowDraft",
     "workflows.connect_nodes": "updateWorkflowDraft",
     "workflows.disconnect": "updateWorkflowDraft",
     "workflows.set_mapping": "updateWorkflowDraft",

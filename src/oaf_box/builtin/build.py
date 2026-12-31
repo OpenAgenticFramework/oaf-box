@@ -217,6 +217,7 @@ ASSISTANT = PackageSpec(
         "workflows.get": "workflows:get",
         "workflows.add_node": "workflows:add_node",
         "workflows.remove_node": "workflows:remove_node",
+        "workflows.update_node": "workflows:update_node",
         "workflows.connect_nodes": "workflows:connect_nodes",
         "workflows.disconnect": "workflows:disconnect",
         "workflows.set_mapping": "workflows:set_mapping",

@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -1129,7 +1129,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=44" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "jsonschema", specifier = ">=4.23" },
-    { name = "oaf-kernel", extras = ["openai"], git = "https://github.com/OpenAgenticFramework/oaf-kernel.git?rev=f36d99096e8fde64e80f7a30b1b8ddc1d3a2c5ad" },
+    { name = "oaf-kernel", extras = ["openai"], git = "https://github.com/OpenAgenticFramework/oaf-kernel.git?rev=820cc91d2654df7cbb8b8d2a0a5b9fce732ce22d" },
     { name = "pydantic", specifier = ">=2.8" },
     { name = "pypdf", specifier = ">=6.0,<8" },
     { name = "uv", specifier = "==0.13.6" },
@@ -1147,7 +1147,7 @@ dev = [
 [[package]]
 name = "oaf-kernel"
 version = "0.10.0"
-source = { git = "https://github.com/OpenAgenticFramework/oaf-kernel.git?rev=f36d99096e8fde64e80f7a30b1b8ddc1d3a2c5ad#f36d99096e8fde64e80f7a30b1b8ddc1d3a2c5ad" }
+source = { git = "https://github.com/OpenAgenticFramework/oaf-kernel.git?rev=820cc91d2654df7cbb8b8d2a0a5b9fce732ce22d#820cc91d2654df7cbb8b8d2a0a5b9fce732ce22d" }
 dependencies = [
     { name = "alembic" },
     { name = "cel-expr-python" },

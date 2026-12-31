@@ -148,6 +148,13 @@ def _each_workflow_tool(box: Box) -> dict[str, dict[str, Any]]:
             "mode": "per_item",
             "settings": {"fields": {"fields": {"b": "item.b"}}},
         },
+        # A real change to a node that is always there: equal settings would return early with
+        # only getWorkflow, and this table asserts one public call per log line.
+        "workflows.update_node": {
+            "workflow_id": wf,
+            "node_id": "shape",
+            "settings": {"fields": {"fields": {"a": "item.a + 1"}}},
+        },
         "workflows.connect_nodes": {"workflow_id": wf, "from_node": "shape", "to_node": "extra"},
         "workflows.set_mapping": {
             "workflow_id": wf,
@@ -321,10 +328,47 @@ async def test_each_editing_tool_sends_the_whole_changed_graph(box: Box) -> None
     assert sent["edges"] == []  # the node's edges go with it
 
 
+async def test_update_node_changes_a_step_and_keeps_its_connections(box: Box) -> None:
+    """The point of the tool: removing a step takes its edges and mappings with it, so a step
+    that only needs different settings has to be changeable in place (oaf-box: update_node)."""
+    wf = _with_graph(box)
+    await box.run(
+        "workflows.set_mapping",
+        workflow_id=wf,
+        edge={"from_node": "start", "to_node": "shape"},
+        value={"a": "item.a"},
+    )
+    before = _sent_graph(box)["edges"]
+
+    result = await box.run(
+        "workflows.update_node",
+        workflow_id=wf,
+        node_id="shape",
+        settings={"fields": {"fields": {"a": "item.a * 10"}}},
+    )
+    assert result.error is None and result.output["changed"] is True
+    sent = _sent_graph(box)
+    shape = next(n for n in sent["nodes"] if n["id"] == "shape")
+    assert shape["settings"] == {"fields": {"fields": {"a": "item.a * 10"}}}
+    assert shape["kind"] == SET and shape["mode"] == "per_item"  # untouched fields stay
+    assert shape["position"] == {"x": 0, "y": 120}
+    assert sent["edges"] == before  # the edge and its mapping survive the change
+    assert [n["id"] for n in sent["nodes"]] == ["start", "shape"]
+
+
+async def test_update_node_cannot_change_a_step_kind(box: Box) -> None:
+    """A step of another kind is a different step, so ``kind`` is not an input here."""
+    wf = _with_graph(box)
+    result = await box.run("workflows.update_node", workflow_id=wf, node_id="shape", kind=MANUAL)
+    assert result.error is not None
+    assert "updateWorkflowDraft" not in box.api.operations()  # refused before anything was sent
+
+
 async def test_graph_changes_that_change_nothing_write_nothing(box: Box) -> None:
     wf = _with_graph(box)
     for tool, args in (
         ("workflows.remove_node", {"node_id": "absent"}),
+        ("workflows.update_node", {"node_id": "shape", "mode": "per_item"}),
         ("workflows.connect_nodes", {"from_node": "start", "to_node": "shape"}),
         ("workflows.disconnect", {"from_node": "shape", "to_node": "start"}),
         ("workflows.set_mapping", {"node_id": "shape", "value": {"a": "item.a"}}),
@@ -338,6 +382,7 @@ async def test_graph_changes_refuse_what_the_graph_cannot_hold(box: Box) -> None
     wf = _with_graph(box)
     for tool, args in (
         ("workflows.add_node", {"node_id": "shape", "kind": SET, "mode": "per_item"}),
+        ("workflows.update_node", {"node_id": "nowhere", "mode": "per_item"}),
         ("workflows.connect_nodes", {"from_node": "start", "to_node": "nowhere"}),
         ("workflows.set_mapping", {"node_id": "nowhere", "value": "x"}),
         (
@@ -1482,10 +1527,9 @@ async def test_every_item_previewed_never_sends_an_item_index(box: Box) -> None:
 
 
 _QUICK_FIX = (
-    " To fix it: read the step and its connections with workflows.get, remove the step with "
-    "workflows.remove_node (which also removes its connections), add it again with "
-    "workflows.add_node with the same id, kind, mode and settings except the corrected "
-    "quick_agent, connect it again exactly as before, mappings included, test the draft with "
+    " To fix it: read the step with workflows.get, change it with workflows.update_node, sending "
+    "the whole settings object with the corrected quick_agent (settings replaces the step's "
+    "settings, and its connections and their mappings are kept), test the draft with "
     "workflows.request_test_run (a changed draft must pass a test first), then ask once more "
     "with workflows.request_publish."
 )

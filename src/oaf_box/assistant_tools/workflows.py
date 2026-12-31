@@ -7,8 +7,9 @@ M08 section 3).
 
 **Standard library only** (packed into the ``oaf/assistant`` wheel).
 
-**Changing the graph** (``workflows.add_node``, ``workflows.remove_node``,
-``workflows.connect_nodes``, ``workflows.disconnect``, ``workflows.set_mapping``): every one
+**Changing the graph** (``workflows.add_node``, ``workflows.update_node``,
+``workflows.remove_node``, ``workflows.connect_nodes``, ``workflows.disconnect``,
+``workflows.set_mapping``): every one
 re-reads the draft first (``workflows.get``), so a hand edit made in the canvas since the last turn
 is what the change starts from (rule 4), and sends the **whole changed graph** to
 ``updateWorkflowDraft`` with ``If-Match`` = the revision it read. A write that loses the race
@@ -96,6 +97,7 @@ __all__ = [
     "list_node_kinds",
     "lock",
     "remove_node",
+    "update_node",
     "request_digest",
     "request_publish",
     "request_test_run",
@@ -473,6 +475,28 @@ async def add_node(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
         return {"nodes": [*nodes, placed], "edges": edges}
 
     return await _change_graph(ctx, "workflows.add_node", args["workflow_id"], graph)
+
+
+async def update_node(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
+    """Changes one node in place, keeping its connections and their mappings. Only the fields
+    given are changed, and ``settings`` replaces the node's settings rather than merging into
+    them. The kind cannot change: a step of another kind is a different step, so remove it and
+    add the new one. Nothing is written when the fields given already hold those values."""
+    node_id = args["node_id"]
+    changes = pick(args, *NODE_FIELDS)
+
+    def graph(current: dict[str, Any]) -> dict[str, Any] | None:
+        nodes, edges = _nodes(current), _edges(current)
+        found = next((n for n in nodes if n["id"] == node_id), None)
+        if found is None:
+            raise Failure("tool.input_invalid", "the workflow has no node with that id")
+        changed = {**found, **changes}
+        if changed == found:
+            return None
+        _reaches_no_site(changed)
+        return {"nodes": [changed if n["id"] == node_id else n for n in nodes], "edges": edges}
+
+    return await _change_graph(ctx, "workflows.update_node", args["workflow_id"], graph)
 
 
 async def remove_node(ctx: Ctx, args: dict[str, Any]) -> dict[str, Any]:
@@ -1935,10 +1959,9 @@ _QUICK_REQUIRED = {
     "quick_agent.model.model_name": "Give it a model_name from providers.list_models",
 }
 _QUICK_FIX = (
-    "To fix it: read the step and its connections with workflows.get, remove the step with "
-    "workflows.remove_node (which also removes its connections), add it again with "
-    "workflows.add_node with the same id, kind, mode and settings except the corrected "
-    "quick_agent, connect it again exactly as before, mappings included, test the draft with "
+    "To fix it: read the step with workflows.get, change it with workflows.update_node, sending "
+    "the whole settings object with the corrected quick_agent (settings replaces the step's "
+    "settings, and its connections and their mappings are kept), test the draft with "
     "workflows.request_test_run (a changed draft must pass a test first), then ask once more "
     "with workflows.request_publish."
 )

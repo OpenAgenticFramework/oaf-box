@@ -1,6 +1,6 @@
 {
   "name": "oaf/assistant",
-  "version": "0.21.7",
+  "version": "0.21.8",
   "manifest_schema_version": 1,
   "min_platform_version": "0.1.0",
   "runtime": "python",
@@ -1662,6 +1662,120 @@
           "node_id",
           "kind",
           "mode"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "workflow": {
+            "type": "object"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "change": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "recorded",
+                  "not_recorded",
+                  "unknown"
+                ]
+              },
+              "recorded": {
+                "type": "boolean"
+              },
+              "change_id": {
+                "type": "string"
+              },
+              "undoable": {
+                "type": "boolean"
+              },
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "recorded"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "workflow",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "effect": "write_act"
+    },
+    {
+      "name": "workflows.update_node",
+      "description": "Changes one node of the draft graph in place, keeping its connections and their mappings. Use this instead of removing and adding a step back: removing one also removes its connections, which then have to be rebuilt by hand. Only the fields given are changed, and settings replaces the node's settings rather than merging into them, so send the whole settings object for the kind. The kind cannot change here: a step of another kind is a different step, so remove it and add the new one. The same rules as workflows.add_node apply to the result: a tool.call step reaches a site only through the connection_id in its settings, and in a data.code step an agent step's item already carries its answer in data as an object.",
+      "schema_version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "The workflow's id."
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "description": "The id of the node to change."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "per_item",
+              "all_items"
+            ]
+          },
+          "settings": {
+            "type": "object"
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          },
+          "on_error": {
+            "type": "string",
+            "enum": [
+              "stop",
+              "continue",
+              "error_edge"
+            ]
+          },
+          "always_run": {
+            "type": "boolean"
+          },
+          "retry": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "workflow_id",
+          "node_id"
         ],
         "additionalProperties": false
       },

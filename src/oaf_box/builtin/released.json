@@ -73,7 +73,8 @@
       "0.21.4": "sha256:2f77bc226d4fd5c9c64ab07a7f74c8b704c0d332ff20bc31871ff1042dd120ce",
       "0.21.5": "sha256:0077dd2d139603d8572a4db00cad6d2e6ad5b2ee3eac05b66015012faf1be2b5",
       "0.21.6": "sha256:89c31830021236554aa202ca4595f6595eb610859656059271afdaa686e5c0c3",
-      "0.21.7": "sha256:abe76a37bbe43b431229a1f70d3920f37af7cc1a23d5c228e5a53229b5ad2a18"
+      "0.21.7": "sha256:abe76a37bbe43b431229a1f70d3920f37af7cc1a23d5c228e5a53229b5ad2a18",
+      "0.21.8": "sha256:4235165f29bbb53eb49d2f04aa376d45aef83b08d108bb645d4cd35e8dc5d18b"
     },
     "tools": {
       "agents.add_tool@1": "sha256:c266fe77fb185c0e895a00d03b1294401482ec283ce0f0762bebb0269d0a63de",
@@ -138,7 +139,8 @@
       "workflows.request_test_run@4": "sha256:98fecf7927a0bef9c384971403a169fb13f3b34be519f56fc5e60320ed09508a",
       "workflows.request_triggers@1": "sha256:fc20129e3c0b272bc239c656cf33c35e78aa8b49723cea410f22cad76090acdf",
       "workflows.set_mapping@1": "sha256:f047b345665e382425dff6c4e5c83bde05d099ec7aaef321463eef9ad957b86b",
-      "workflows.set_mapping@2": "sha256:d21124e3f79acd25535f7c65ebc8fbaf80e7ae2c19fb07c398468e527b2280a1"
+      "workflows.set_mapping@2": "sha256:d21124e3f79acd25535f7c65ebc8fbaf80e7ae2c19fb07c398468e527b2280a1",
+      "workflows.update_node@1": "sha256:a11495dadee4050b41e393de09d1f5254dd65c1795b470fd1c06009d65501e2e"
     }
   }
 }
